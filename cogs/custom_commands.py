@@ -1,6 +1,8 @@
+
 import discord
 from discord.ext import commands
 
+from config import BOT_NAME, PREFIX
 from database.database import db
 from utils.checks import guild_only
 from utils.embeds import success, error, info
@@ -10,9 +12,12 @@ class CustomCommands(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    # ─────────────────────────────────────────────
+    def command_text(self, name: str) -> str:
+        return f"{PREFIX}{name}"
+
+    # =========================================================
     # CUSTOM COMMAND GROUP
-    # ─────────────────────────────────────────────
+    # =========================================================
 
     @commands.hybrid_group(
         name="custom",
@@ -24,13 +29,13 @@ class CustomCommands(commands.Cog):
             await ctx.send(
                 embed=info(
                     "Custom Commands",
-                    "Use `k!custom list` to view custom commands."
+                    f"Use `{PREFIX}custom list` to view custom commands."
                 )
             )
 
-    # ─────────────────────────────────────────────
+    # =========================================================
     # ADD
-    # ─────────────────────────────────────────────
+    # =========================================================
 
     @custom.command(
         name="add",
@@ -38,59 +43,47 @@ class CustomCommands(commands.Cog):
     )
     @commands.has_permissions(manage_guild=True)
     async def custom_add(self, ctx, name: str, *, response: str):
+
         name = name.lower().strip()
 
         if not name:
             await ctx.send(embed=error("Invalid command name."))
             return
 
-        if name.startswith("k!"):
-            name = name[2:]
+        if name.startswith(PREFIX):
+            name = name[len(PREFIX):]
 
-        # Prevent dangerous command names
         protected = {
-            "help",
-            "ping",
-            "botinfo",
-            "afk",
-            "ban",
-            "kick",
-            "mute",
-            "warn",
-            "purge",
-            "clear",
-            "ticket",
-            "giveaway",
-            "economy",
-            "balance",
-            "daily",
-            "work",
-            "pay",
-            "mine",
-            "flip",
-            "hunt",
-            "play",
-            "stop",
-            "skip",
-            "queue",
-            "ai",
-            "owner",
-            "shutdown",
-            "restart",
-            "reload",
+            "help", "ping", "botinfo", "afk",
+            "ban", "kick", "mute", "warn",
+            "purge", "clear", "ticket", "giveaway",
+            "economy", "balance", "daily", "work",
+            "pay", "mine", "flip", "hunt",
+            "play", "stop", "skip", "queue",
+            "ai", "owner", "shutdown", "restart",
+            "reload", "custom", "premium"
         }
 
         if name in protected:
             await ctx.send(
                 embed=error(
-                    f"`k!{name}` is already reserved by KYŌKA."
+                    f"`{self.command_text(name)}` is reserved by {BOT_NAME}."
+                )
+            )
+            return
+
+        if not name.replace("_", "").isalnum():
+            await ctx.send(
+                embed=error(
+                    "Command names can only contain letters, numbers and underscores."
                 )
             )
             return
 
         existing = await db.fetchone(
             """
-            SELECT * FROM custom_commands
+            SELECT *
+            FROM custom_commands
             WHERE guild_id = ? AND name = ?
             """,
             (ctx.guild.id, name)
@@ -99,7 +92,7 @@ class CustomCommands(commands.Cog):
         if existing:
             await ctx.send(
                 embed=error(
-                    f"Custom command `k!{name}` already exists."
+                    f"Custom command `{self.command_text(name)}` already exists."
                 )
             )
             return
@@ -121,13 +114,13 @@ class CustomCommands(commands.Cog):
 
         await ctx.send(
             embed=success(
-                f"Created custom command **`k!{name}`**."
+                f"Created custom command **`{self.command_text(name)}`**."
             )
         )
 
-    # ─────────────────────────────────────────────
+    # =========================================================
     # EDIT
-    # ─────────────────────────────────────────────
+    # =========================================================
 
     @custom.command(
         name="edit",
@@ -135,11 +128,13 @@ class CustomCommands(commands.Cog):
     )
     @commands.has_permissions(manage_guild=True)
     async def custom_edit(self, ctx, name: str, *, response: str):
+
         name = name.lower().strip()
 
         existing = await db.fetchone(
             """
-            SELECT * FROM custom_commands
+            SELECT *
+            FROM custom_commands
             WHERE guild_id = ? AND name = ?
             """,
             (ctx.guild.id, name)
@@ -148,7 +143,7 @@ class CustomCommands(commands.Cog):
         if not existing:
             await ctx.send(
                 embed=error(
-                    f"Custom command `k!{name}` doesn't exist."
+                    f"Custom command `{self.command_text(name)}` doesn't exist."
                 )
             )
             return
@@ -159,23 +154,19 @@ class CustomCommands(commands.Cog):
             SET response = ?
             WHERE guild_id = ? AND name = ?
             """,
-            (
-                response,
-                ctx.guild.id,
-                name
-            ),
+            (response, ctx.guild.id, name),
             commit=True
         )
 
         await ctx.send(
             embed=success(
-                f"Updated **`k!{name}`**."
+                f"Updated **`{self.command_text(name)}`**."
             )
         )
 
-    # ─────────────────────────────────────────────
+    # =========================================================
     # REMOVE
-    # ─────────────────────────────────────────────
+    # =========================================================
 
     @custom.command(
         name="remove",
@@ -183,11 +174,13 @@ class CustomCommands(commands.Cog):
     )
     @commands.has_permissions(manage_guild=True)
     async def custom_remove(self, ctx, name: str):
+
         name = name.lower().strip()
 
         existing = await db.fetchone(
             """
-            SELECT * FROM custom_commands
+            SELECT *
+            FROM custom_commands
             WHERE guild_id = ? AND name = ?
             """,
             (ctx.guild.id, name)
@@ -196,7 +189,7 @@ class CustomCommands(commands.Cog):
         if not existing:
             await ctx.send(
                 embed=error(
-                    f"Custom command `k!{name}` doesn't exist."
+                    f"Custom command `{self.command_text(name)}` doesn't exist."
                 )
             )
             return
@@ -206,28 +199,26 @@ class CustomCommands(commands.Cog):
             DELETE FROM custom_commands
             WHERE guild_id = ? AND name = ?
             """,
-            (
-                ctx.guild.id,
-                name
-            ),
+            (ctx.guild.id, name),
             commit=True
         )
 
         await ctx.send(
             embed=success(
-                f"Removed **`k!{name}`**."
+                f"Removed **`{self.command_text(name)}`**."
             )
         )
 
-    # ─────────────────────────────────────────────
+    # =========================================================
     # LIST
-    # ─────────────────────────────────────────────
+    # =========================================================
 
     @custom.command(
         name="list",
         description="List all custom commands."
     )
     async def custom_list(self, ctx):
+
         rows = await db.fetchall(
             """
             SELECT name
@@ -248,26 +239,27 @@ class CustomCommands(commands.Cog):
             return
 
         commands_list = "\n".join(
-            f"• `k!{row['name']}`"
+            f"• `{self.command_text(row['name'])}`"
             for row in rows
         )
 
-        embed = info(
-            "Custom Commands",
-            commands_list
+        await ctx.send(
+            embed=info(
+                "Custom Commands",
+                commands_list
+            )
         )
 
-        await ctx.send(embed=embed)
-
-    # ─────────────────────────────────────────────
+    # =========================================================
     # INFO
-    # ─────────────────────────────────────────────
+    # =========================================================
 
     @custom.command(
         name="info",
         description="View a custom command."
     )
     async def custom_info(self, ctx, name: str):
+
         name = name.lower().strip()
 
         row = await db.fetchone(
@@ -282,7 +274,7 @@ class CustomCommands(commands.Cog):
         if not row:
             await ctx.send(
                 embed=error(
-                    f"Custom command `k!{name}` doesn't exist."
+                    f"Custom command `{self.command_text(name)}` doesn't exist."
                 )
             )
             return
@@ -295,41 +287,42 @@ class CustomCommands(commands.Cog):
             else f"`{row['creator_id']}`"
         )
 
-        embed = info(
-            f"Custom Command • k!{name}",
-            (
-                f"**Response:**\n"
-                f"{row['response']}\n\n"
-                f"**Created by:** {creator_text}"
+        await ctx.send(
+            embed=info(
+                f"Custom Command • {self.command_text(name)}",
+                (
+                    f"**Response:**\n"
+                    f"{row['response']}\n\n"
+                    f"**Created by:** {creator_text}"
+                )
             )
         )
 
-        await ctx.send(embed=embed)
-
-    # ─────────────────────────────────────────────
+    # =========================================================
     # CUSTOM COMMAND HANDLER
-    # ─────────────────────────────────────────────
+    # =========================================================
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
 
-        if message.author.bot:
+        if message.author.bot or not message.guild:
             return
 
-        if not message.guild:
+        prefix = PREFIX
+
+        if not message.content.startswith(prefix):
             return
 
-        if not message.content.lower().startswith("k!"):
-            return
-
-        # Don't interfere with normal KYŌKA commands
-        command_name = message.content[2:].split(" ", 1)[0].lower()
+        command_name = (
+            message.content[len(prefix):]
+            .split(" ", 1)[0]
+            .lower()
+        )
 
         if not command_name:
             return
 
-        # If KYŌKA already has a real command with this name,
-        # let the normal command system handle it.
+        # Let normal bot commands run normally.
         real_command = self.bot.get_command(command_name)
 
         if real_command is not None:
@@ -341,20 +334,13 @@ class CustomCommands(commands.Cog):
             FROM custom_commands
             WHERE guild_id = ? AND name = ?
             """,
-            (
-                message.guild.id,
-                command_name
-            )
+            (message.guild.id, command_name)
         )
 
         if not row:
             return
 
         response = row["response"]
-
-        # ─────────────────────────────────────────
-        # VARIABLES
-        # ─────────────────────────────────────────
 
         replacements = {
             "{user}": message.author.mention,
@@ -368,7 +354,6 @@ class CustomCommands(commands.Cog):
         for variable, value in replacements.items():
             response = response.replace(variable, value)
 
-        # Delete command message if possible
         try:
             await message.delete()
         except (discord.Forbidden, discord.NotFound):
