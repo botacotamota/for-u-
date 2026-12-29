@@ -1,10 +1,11 @@
+
 import discord
 
 from config import OWNER_ID
 
 
 def is_creator(user: discord.abc.User) -> bool:
-    """Check if the user is the KYŌKA creator."""
+    """Check if the user is the Nayoa creator."""
     return user.id == OWNER_ID
 
 
@@ -86,7 +87,7 @@ def can_act_on(
     """
     Check whether actor can moderate target.
 
-    The server owner and KYŌKA creator cannot be moderated
+    The server owner and Nayoa creator cannot be moderated
     through normal moderation commands.
     """
 
