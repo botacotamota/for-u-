@@ -1,9 +1,11 @@
+
 import io
 from datetime import datetime, timezone
 
 import discord
 from discord.ext import commands
 
+from config import BOT_NAME, PREFIX
 from database.database import db
 from utils.banners import create_welcome_banner
 from utils.checks import guild_only
@@ -14,17 +16,13 @@ class Welcome(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    # =========================================================
+    # =====================================================
     # DATABASE
-    # =========================================================
+    # =====================================================
 
     async def get_settings(self, guild_id: int):
         row = await db.fetchone(
-            """
-            SELECT *
-            FROM welcome_settings
-            WHERE guild_id = ?
-            """,
+            "SELECT * FROM welcome_settings WHERE guild_id = ?",
             (guild_id,)
         )
 
@@ -35,15 +33,9 @@ class Welcome(commands.Cog):
             """
             INSERT OR IGNORE INTO welcome_settings
             (
-                guild_id,
-                enabled,
-                channel_id,
-                message,
-                goodbye_enabled,
-                goodbye_channel_id,
-                goodbye_message,
-                auto_role_id,
-                background_url
+                guild_id, enabled, channel_id, message,
+                goodbye_enabled, goodbye_channel_id,
+                goodbye_message, auto_role_id, background_url
             )
             VALUES (?, 0, NULL, ?, 0, NULL, ?, NULL, NULL)
             """,
@@ -56,23 +48,15 @@ class Welcome(commands.Cog):
         )
 
         return await db.fetchone(
-            """
-            SELECT *
-            FROM welcome_settings
-            WHERE guild_id = ?
-            """,
+            "SELECT * FROM welcome_settings WHERE guild_id = ?",
             (guild_id,)
         )
 
-    # =========================================================
-    # VARIABLE REPLACEMENT
-    # =========================================================
+    # =====================================================
+    # VARIABLES
+    # =====================================================
 
-    def replace_variables(
-        self,
-        text: str,
-        member: discord.Member
-    ):
+    def replace_variables(self, text, member):
         if not text:
             return ""
 
@@ -83,33 +67,23 @@ class Welcome(commands.Cog):
             "{username}": member.name,
             "{displayname}": member.display_name,
             "{server}": guild.name,
-            "{membercount}": str(
-                guild.member_count or 0
-            ),
+            "{membercount}": str(guild.member_count or 0),
             "{channel}": (
-                member.guild.system_channel.mention
-                if member.guild.system_channel
-                else ""
+                guild.system_channel.mention
+                if guild.system_channel else ""
             )
         }
 
         for key, value in replacements.items():
-            text = text.replace(
-                key,
-                value
-            )
+            text = text.replace(key, value)
 
         return text
 
-    # =========================================================
-    # WELCOME BANNER
-    # =========================================================
+    # =====================================================
+    # BANNER
+    # =====================================================
 
-    async def create_banner(
-        self,
-        member: discord.Member,
-        background_url=None
-    ):
+    async def create_banner(self, member, background_url=None):
         try:
             image = await create_welcome_banner(
                 member,
@@ -127,10 +101,7 @@ class Welcome(commands.Cog):
 
             if hasattr(image, "save"):
                 buffer = io.BytesIO()
-                image.save(
-                    buffer,
-                    format="PNG"
-                )
+                image.save(buffer, format="PNG")
                 buffer.seek(0)
 
                 return discord.File(
@@ -139,52 +110,35 @@ class Welcome(commands.Cog):
                 )
 
         except Exception as exc:
-            print(
-                f"[KYŌKA] Welcome banner error: "
-                f"{type(exc).__name__}: {exc}"
-            )
+            print(f"[{BOT_NAME}] Banner error: {exc}")
 
         return None
 
-    # =========================================================
-    # WELCOME
-    # =========================================================
+    # =====================================================
+    # MEMBER JOIN
+    # =====================================================
 
     @commands.Cog.listener()
-    async def on_member_join(
-        self,
-        member: discord.Member
-    ):
+    async def on_member_join(self, member):
         if member.bot:
             return
 
-        settings = await self.get_settings(
-            member.guild.id
-        )
+        settings = await self.get_settings(member.guild.id)
 
-        # -----------------------------------------------------
-        # AUTO ROLE
-        # -----------------------------------------------------
-
+        # Automatic role
         auto_role_id = settings["auto_role_id"]
 
         if auto_role_id:
-            role = member.guild.get_role(
-                int(auto_role_id)
-            )
+            role = member.guild.get_role(int(auto_role_id))
 
             if role:
                 try:
                     await member.add_roles(
                         role,
-                        reason="KYŌKA automatic welcome role"
+                        reason=f"{BOT_NAME} automatic welcome role"
                     )
-                except discord.HTTPException:
-                    pass
-
-        # -----------------------------------------------------
-        # WELCOME ENABLED?
-        # -----------------------------------------------------
+                except discord.HTTPException as exc:
+                    print(f"[{BOT_NAME}] Auto-role error: {exc}")
 
         if not settings["enabled"]:
             return
@@ -194,9 +148,7 @@ class Welcome(commands.Cog):
         if not channel_id:
             return
 
-        channel = member.guild.get_channel(
-            int(channel_id)
-        )
+        channel = member.guild.get_channel(int(channel_id))
 
         if not channel:
             return
@@ -206,7 +158,7 @@ class Welcome(commands.Cog):
             member
         )
 
-        banner_file = await self.create_banner(
+        banner = await self.create_banner(
             member,
             settings["background_url"]
         )
@@ -218,19 +170,16 @@ class Welcome(commands.Cog):
             timestamp=datetime.now(timezone.utc)
         )
 
-        embed.set_thumbnail(
-            url=member.display_avatar.url
-        )
-
+        embed.set_thumbnail(url=member.display_avatar.url)
         embed.set_footer(
-            text=f"Member #{member.guild.member_count}"
+            text=f"{BOT_NAME} • Member #{member.guild.member_count}"
         )
 
         try:
-            if banner_file:
+            if banner:
                 await channel.send(
                     embed=embed,
-                    file=banner_file,
+                    file=banner,
                     allowed_mentions=discord.AllowedMentions(
                         users=True,
                         roles=False,
@@ -248,23 +197,15 @@ class Welcome(commands.Cog):
                 )
 
         except discord.HTTPException as exc:
-            print(
-                f"[KYŌKA] Welcome message failed: "
-                f"{type(exc).__name__}: {exc}"
-            )
+            print(f"[{BOT_NAME}] Welcome send error: {exc}")
 
-    # =========================================================
-    # GOODBYE
-    # =========================================================
+    # =====================================================
+    # MEMBER LEAVE
+    # =====================================================
 
     @commands.Cog.listener()
-    async def on_member_remove(
-        self,
-        member: discord.Member
-    ):
-        settings = await self.get_settings(
-            member.guild.id
-        )
+    async def on_member_remove(self, member):
+        settings = await self.get_settings(member.guild.id)
 
         if not settings["goodbye_enabled"]:
             return
@@ -274,9 +215,7 @@ class Welcome(commands.Cog):
         if not channel_id:
             return
 
-        channel = member.guild.get_channel(
-            int(channel_id)
-        )
+        channel = member.guild.get_channel(int(channel_id))
 
         if not channel:
             return
@@ -293,247 +232,144 @@ class Welcome(commands.Cog):
             timestamp=datetime.now(timezone.utc)
         )
 
-        embed.set_thumbnail(
-            url=member.display_avatar.url
-        )
-
-        embed.set_footer(
-            text=f"{member.guild.name} • Member left"
-        )
+        embed.set_thumbnail(url=member.display_avatar.url)
+        embed.set_footer(text=f"{BOT_NAME} • Member left")
 
         try:
             await channel.send(
                 embed=embed,
-                allowed_mentions=discord.AllowedMentions(
-                    users=False,
-                    roles=False,
-                    everyone=False
-                )
+                allowed_mentions=discord.AllowedMentions.none()
             )
-        except discord.HTTPException:
-            pass
+        except discord.HTTPException as exc:
+            print(f"[{BOT_NAME}] Goodbye send error: {exc}")
 
-    # =========================================================
+    # =====================================================
     # WELCOME GROUP
-    # =========================================================
+    # =====================================================
 
     @commands.hybrid_group(
         name="welcome",
-        description="Configure the welcome system."
+        description="Configure the Nayoa welcome system."
     )
     @commands.has_permissions(manage_guild=True)
     @guild_only()
     async def welcome(self, ctx):
         if ctx.invoked_subcommand is None:
+            p = PREFIX
+
             await ctx.send(
                 embed=info(
-                    "👋 Welcome System",
+                    f"{BOT_NAME} Welcome System",
                     (
-                        "`k!welcome enable`\n"
-                        "`k!welcome disable`\n"
-                        "`k!welcome channel #channel`\n"
-                        "`k!welcome message <text>`\n"
-                        "`k!welcome background <url>`\n"
-                        "`k!welcome goodbye enable`\n"
-                        "`k!welcome goodbye disable`\n"
-                        "`k!welcome goodbyechannel #channel`\n"
-                        "`k!welcome goodbyemessage <text>`\n"
-                        "`k!welcome autorole @role`\n"
-                        "`k!welcome preview`\n"
-                        "`k!welcome status`"
+                        f"`{p}welcome enable`\n"
+                        f"`{p}welcome disable`\n"
+                        f"`{p}welcome channel #channel`\n"
+                        f"`{p}welcome message <text>`\n"
+                        f"`{p}welcome background <url>`\n"
+                        f"`{p}welcome goodbye enable`\n"
+                        f"`{p}welcome goodbye disable`\n"
+                        f"`{p}welcome goodbye message <text>`\n"
+                        f"`{p}welcome goodbyechannel #channel`\n"
+                        f"`{p}welcome autorole @role`\n"
+                        f"`{p}welcome preview`\n"
+                        f"`{p}welcome status`"
                     )
                 )
             )
 
-    # =========================================================
-    # ENABLE
-    # =========================================================
+    # =====================================================
+    # ENABLE / DISABLE
+    # =====================================================
 
-    @welcome.command(
-        name="enable",
-        description="Enable welcome messages."
-    )
+    @welcome.command(name="enable", description="Enable welcome messages.")
     async def welcome_enable(self, ctx):
-        await self.get_settings(
-            ctx.guild.id
-        )
+        await self.get_settings(ctx.guild.id)
 
         await db.execute(
-            """
-            UPDATE welcome_settings
-            SET enabled = 1
-            WHERE guild_id = ?
-            """,
+            "UPDATE welcome_settings SET enabled = 1 WHERE guild_id = ?",
             (ctx.guild.id,),
             commit=True
         )
 
         await ctx.send(
-            embed=success(
-                "👋 Welcome messages are now **enabled**."
-            )
+            embed=success("Welcome messages enabled!")
         )
 
-    # =========================================================
-    # DISABLE
-    # =========================================================
-
-    @welcome.command(
-        name="disable",
-        description="Disable welcome messages."
-    )
+    @welcome.command(name="disable", description="Disable welcome messages.")
     async def welcome_disable(self, ctx):
-        await self.get_settings(
-            ctx.guild.id
-        )
+        await self.get_settings(ctx.guild.id)
 
         await db.execute(
-            """
-            UPDATE welcome_settings
-            SET enabled = 0
-            WHERE guild_id = ?
-            """,
+            "UPDATE welcome_settings SET enabled = 0 WHERE guild_id = ?",
             (ctx.guild.id,),
             commit=True
         )
 
         await ctx.send(
-            embed=success(
-                "👋 Welcome messages are now **disabled**."
-            )
+            embed=success("Welcome messages disabled!")
         )
 
-    # =========================================================
-    # CHANNEL
-    # =========================================================
+    # =====================================================
+    # WELCOME CHANNEL
+    # =====================================================
 
-    @welcome.command(
-        name="channel",
-        description="Set the welcome channel."
-    )
-    async def welcome_channel(
-        self,
-        ctx,
-        channel: discord.TextChannel
-    ):
-        await self.get_settings(
-            ctx.guild.id
-        )
+    @welcome.command(name="channel", description="Set welcome channel.")
+    async def welcome_channel(self, ctx, channel: discord.TextChannel):
+        await self.get_settings(ctx.guild.id)
 
         await db.execute(
-            """
-            UPDATE welcome_settings
-            SET channel_id = ?
-            WHERE guild_id = ?
-            """,
-            (
-                channel.id,
-                ctx.guild.id
-            ),
+            "UPDATE welcome_settings SET channel_id = ? WHERE guild_id = ?",
+            (channel.id, ctx.guild.id),
             commit=True
         )
 
         await ctx.send(
-            embed=success(
-                f"👋 Welcome channel set to {channel.mention}."
-            )
+            embed=success(f"Welcome channel set to {channel.mention}.")
         )
 
-    # =========================================================
-    # MESSAGE
-    # =========================================================
+    # =====================================================
+    # WELCOME MESSAGE
+    # =====================================================
 
-    @welcome.command(
-        name="message",
-        description="Set the welcome message."
-    )
-    async def welcome_message(
-        self,
-        ctx,
-        *,
-        message: str
-    ):
+    @welcome.command(name="message", description="Set welcome message.")
+    async def welcome_message(self, ctx, *, message: str):
         if len(message) > 1000:
-            await ctx.send(
-                embed=error(
-                    "Welcome message must be 1000 characters or less."
-                )
-            )
+            await ctx.send(embed=error("Message is too long. Maximum 1000 characters."))
             return
 
-        await self.get_settings(
-            ctx.guild.id
-        )
+        await self.get_settings(ctx.guild.id)
 
         await db.execute(
-            """
-            UPDATE welcome_settings
-            SET message = ?
-            WHERE guild_id = ?
-            """,
-            (
-                message,
-                ctx.guild.id
-            ),
+            "UPDATE welcome_settings SET message = ? WHERE guild_id = ?",
+            (message, ctx.guild.id),
             commit=True
         )
 
-        await ctx.send(
-            embed=success(
-                "✏️ Welcome message updated."
-            )
-        )
+        await ctx.send(embed=success("Welcome message updated!"))
 
-    # =========================================================
+    # =====================================================
     # BACKGROUND
-    # =========================================================
+    # =====================================================
 
-    @welcome.command(
-        name="background",
-        description="Set the welcome banner background."
-    )
-    async def welcome_background(
-        self,
-        ctx,
-        url: str
-    ):
-        if not (
-            url.startswith("http://")
-            or url.startswith("https://")
-        ):
-            await ctx.send(
-                embed=error(
-                    "Please provide a valid image URL."
-                )
-            )
+    @welcome.command(name="background", description="Set banner background URL.")
+    async def welcome_background(self, ctx, url: str):
+        if not url.startswith(("https://", "http://")):
+            await ctx.send(embed=error("Please provide a valid image URL."))
             return
 
-        await self.get_settings(
-            ctx.guild.id
-        )
+        await self.get_settings(ctx.guild.id)
 
         await db.execute(
-            """
-            UPDATE welcome_settings
-            SET background_url = ?
-            WHERE guild_id = ?
-            """,
-            (
-                url,
-                ctx.guild.id
-            ),
+            "UPDATE welcome_settings SET background_url = ? WHERE guild_id = ?",
+            (url, ctx.guild.id),
             commit=True
         )
 
-        await ctx.send(
-            embed=success(
-                "🖼️ Welcome background updated."
-            )
-        )
+        await ctx.send(embed=success("Welcome background updated!"))
 
-    # =========================================================
+    # =====================================================
     # GOODBYE GROUP
-    # =========================================================
+    # =====================================================
 
     @welcome.group(
         name="goodbye",
@@ -541,124 +377,69 @@ class Welcome(commands.Cog):
     )
     async def goodbye(self, ctx):
         if ctx.invoked_subcommand is None:
+            p = PREFIX
+
             await ctx.send(
                 embed=info(
-                    "👋 Goodbye",
+                    "Goodbye System",
                     (
-                        "`k!welcome goodbye enable`\n"
-                        "`k!welcome goodbye disable`\n"
-                        "`k!welcome goodbye message <text>`"
+                        f"`{p}welcome goodbye enable`\n"
+                        f"`{p}welcome goodbye disable`\n"
+                        f"`{p}welcome goodbye message <text>`"
                     )
                 )
             )
 
-    @goodbye.command(
-        name="enable",
-        description="Enable goodbye messages."
-    )
+    @goodbye.command(name="enable", description="Enable goodbye messages.")
     async def goodbye_enable(self, ctx):
-        await self.get_settings(
-            ctx.guild.id
-        )
+        await self.get_settings(ctx.guild.id)
 
         await db.execute(
-            """
-            UPDATE welcome_settings
-            SET goodbye_enabled = 1
-            WHERE guild_id = ?
-            """,
+            "UPDATE welcome_settings SET goodbye_enabled = 1 WHERE guild_id = ?",
             (ctx.guild.id,),
             commit=True
         )
 
-        await ctx.send(
-            embed=success(
-                "👋 Goodbye messages are now **enabled**."
-            )
-        )
+        await ctx.send(embed=success("Goodbye messages enabled!"))
 
-    @goodbye.command(
-        name="disable",
-        description="Disable goodbye messages."
-    )
+    @goodbye.command(name="disable", description="Disable goodbye messages.")
     async def goodbye_disable(self, ctx):
-        await self.get_settings(
-            ctx.guild.id
-        )
+        await self.get_settings(ctx.guild.id)
 
         await db.execute(
-            """
-            UPDATE welcome_settings
-            SET goodbye_enabled = 0
-            WHERE guild_id = ?
-            """,
+            "UPDATE welcome_settings SET goodbye_enabled = 0 WHERE guild_id = ?",
             (ctx.guild.id,),
             commit=True
         )
 
-        await ctx.send(
-            embed=success(
-                "👋 Goodbye messages are now **disabled**."
-            )
-        )
+        await ctx.send(embed=success("Goodbye messages disabled!"))
 
-    @goodbye.command(
-        name="message",
-        description="Set the goodbye message."
-    )
-    async def goodbye_message(
-        self,
-        ctx,
-        *,
-        message: str
-    ):
+    @goodbye.command(name="message", description="Set goodbye message.")
+    async def goodbye_message(self, ctx, *, message: str):
         if len(message) > 1000:
-            await ctx.send(
-                embed=error(
-                    "Goodbye message must be 1000 characters or less."
-                )
-            )
+            await ctx.send(embed=error("Message is too long. Maximum 1000 characters."))
             return
 
-        await self.get_settings(
-            ctx.guild.id
-        )
+        await self.get_settings(ctx.guild.id)
 
         await db.execute(
-            """
-            UPDATE welcome_settings
-            SET goodbye_message = ?
-            WHERE guild_id = ?
-            """,
-            (
-                message,
-                ctx.guild.id
-            ),
+            "UPDATE welcome_settings SET goodbye_message = ? WHERE guild_id = ?",
+            (message, ctx.guild.id),
             commit=True
         )
 
-        await ctx.send(
-            embed=success(
-                "✏️ Goodbye message updated."
-            )
-        )
+        await ctx.send(embed=success("Goodbye message updated!"))
 
-    # =========================================================
+    # =====================================================
     # GOODBYE CHANNEL
-    # =========================================================
+    # =====================================================
 
     @welcome.command(
         name="goodbyechannel",
-        description="Set the goodbye channel."
+        description="Set goodbye channel."
     )
-    async def goodbye_channel(
-        self,
-        ctx,
-        channel: discord.TextChannel
-    ):
-        await self.get_settings(
-            ctx.guild.id
-        )
+    async def goodbye_channel(self, ctx, channel: discord.TextChannel):
+        await self.get_settings(ctx.guild.id)
 
         await db.execute(
             """
@@ -666,83 +447,54 @@ class Welcome(commands.Cog):
             SET goodbye_channel_id = ?
             WHERE guild_id = ?
             """,
-            (
-                channel.id,
-                ctx.guild.id
-            ),
+            (channel.id, ctx.guild.id),
             commit=True
         )
 
         await ctx.send(
-            embed=success(
-                f"👋 Goodbye channel set to {channel.mention}."
-            )
+            embed=success(f"Goodbye channel set to {channel.mention}.")
         )
 
-    # =========================================================
+    # =====================================================
     # AUTO ROLE
-    # =========================================================
+    # =====================================================
 
-    @welcome.command(
-        name="autorole",
-        description="Set the automatic member role."
-    )
-    async def welcome_autorole(
-        self,
-        ctx,
-        role: discord.Role
-    ):
-        if role >= ctx.guild.me.top_role:
+    @welcome.command(name="autorole", description="Set automatic member role.")
+    async def welcome_autorole(self, ctx, role: discord.Role):
+        bot_member = ctx.guild.me
+
+        if bot_member is None or role >= bot_member.top_role:
             await ctx.send(
-                embed=error(
-                    "I cannot assign a role that is equal to "
-                    "or higher than my highest role."
-                )
+                embed=error("That role must be below my highest role.")
             )
             return
 
-        await self.get_settings(
-            ctx.guild.id
-        )
+        await self.get_settings(ctx.guild.id)
 
         await db.execute(
-            """
-            UPDATE welcome_settings
-            SET auto_role_id = ?
-            WHERE guild_id = ?
-            """,
-            (
-                role.id,
-                ctx.guild.id
-            ),
+            "UPDATE welcome_settings SET auto_role_id = ? WHERE guild_id = ?",
+            (role.id, ctx.guild.id),
             commit=True
         )
 
         await ctx.send(
-            embed=success(
-                f"🤖 Auto-role set to {role.mention}."
-            )
+            embed=success(f"Automatic role set to {role.mention}.")
         )
 
-    # =========================================================
+    # =====================================================
     # PREVIEW
-    # =========================================================
+    # =====================================================
 
-    @welcome.command(
-        name="preview",
-        description="Preview your welcome message."
-    )
+    @welcome.command(name="preview", description="Preview welcome message.")
     async def welcome_preview(self, ctx):
-        settings = await self.get_settings(
-            ctx.guild.id
-        )
+        settings = await self.get_settings(ctx.guild.id)
 
         message = self.replace_variables(
             settings["message"],
             ctx.author
         )
 
-        banner_file = await self.create_banner(
+        banner = await self.create_banner(
             ctx.author,
             settings["background_url"]
         )
@@ -754,65 +506,47 @@ class Welcome(commands.Cog):
             timestamp=datetime.now(timezone.utc)
         )
 
-        embed.set_thumbnail(
-            url=ctx.author.display_avatar.url
-        )
+        embed.set_thumbnail(url=ctx.author.display_avatar.url)
+        embed.set_footer(text=BOT_NAME)
 
-        embed.set_footer(
-            text=f"Member #{ctx.guild.member_count}"
-        )
-
-        if banner_file:
-            await ctx.send(
-                embed=embed,
-                file=banner_file
-            )
+        if banner:
+            await ctx.send(embed=embed, file=banner)
         else:
-            await ctx.send(
-                embed=embed
-            )
+            await ctx.send(embed=embed)
 
-    # =========================================================
+    # =====================================================
     # STATUS
-    # =========================================================
+    # =====================================================
 
-    @welcome.command(
-        name="status",
-        description="Show welcome configuration."
-    )
+    @welcome.command(name="status", description="Show welcome configuration.")
     async def welcome_status(self, ctx):
-        settings = await self.get_settings(
-            ctx.guild.id
-        )
+        settings = await self.get_settings(ctx.guild.id)
 
         welcome_channel = (
             f"<#{settings['channel_id']}>"
-            if settings["channel_id"]
-            else "Not set"
+            if settings["channel_id"] else "Not set"
         )
 
         goodbye_channel = (
             f"<#{settings['goodbye_channel_id']}>"
-            if settings["goodbye_channel_id"]
-            else "Not set"
+            if settings["goodbye_channel_id"] else "Not set"
         )
 
         auto_role = (
             f"<@&{settings['auto_role_id']}>"
-            if settings["auto_role_id"]
-            else "Not set"
+            if settings["auto_role_id"] else "Not set"
         )
 
         embed = discord.Embed(
-            title="👋 Welcome Configuration",
-            color=discord.Color.blurple()
+            title=f"{BOT_NAME} • Welcome Status",
+            color=discord.Color.blurple(),
+            timestamp=datetime.now(timezone.utc)
         )
 
         embed.add_field(
             name="Welcome",
             value=(
-                f"Enabled: "
-                f"`{'Yes' if settings['enabled'] else 'No'}`\n"
+                f"Enabled: `{'Yes' if settings['enabled'] else 'No'}`\n"
                 f"Channel: {welcome_channel}"
             ),
             inline=False
@@ -821,8 +555,7 @@ class Welcome(commands.Cog):
         embed.add_field(
             name="Goodbye",
             value=(
-                f"Enabled: "
-                f"`{'Yes' if settings['goodbye_enabled'] else 'No'}`\n"
+                f"Enabled: `{'Yes' if settings['goodbye_enabled'] else 'No'}`\n"
                 f"Channel: {goodbye_channel}"
             ),
             inline=False
@@ -835,21 +568,18 @@ class Welcome(commands.Cog):
         )
 
         embed.add_field(
-            name="Background",
+            name="Banner",
             value=(
-                "Configured"
-                if settings["background_url"]
-                else "Default"
+                "Custom background"
+                if settings["background_url"] else "Default background"
             ),
             inline=False
         )
 
-        await ctx.send(
-            embed=embed
-        )
+        embed.set_footer(text=BOT_NAME)
+
+        await ctx.send(embed=embed)
 
 
 async def setup(bot):
-    await bot.add_cog(
-        Welcome(bot)
-    )
+    await bot.add_cog(Welcome(bot))
