@@ -1,9 +1,11 @@
+
 import discord
 from discord.ext import commands
 from datetime import timedelta
 
 from utils.embeds import success, error, warning, info
 from utils.permissions import can_act_on
+from database.database import db
 
 
 class Moderation(commands.Cog):
@@ -14,18 +16,15 @@ class Moderation(commands.Cog):
     # BAN
     # =========================
 
-    @commands.hybrid_command(
-        name="ban",
-        description="Ban a member from the server."
-    )
+    @commands.command(name="ban")
     @commands.bot_has_permissions(ban_members=True)
     @commands.has_permissions(ban_members=True)
     async def ban(
         self,
-        ctx: commands.Context,
+        ctx,
         member: discord.Member,
         *,
-        reason: str = "No reason provided."
+        reason="No reason provided."
     ):
         if not can_act_on(ctx.author, member):
             return await ctx.send(
@@ -58,17 +57,10 @@ class Moderation(commands.Cog):
     # UNBAN
     # =========================
 
-    @commands.hybrid_command(
-        name="unban",
-        description="Unban a user."
-    )
+    @commands.command(name="unban")
     @commands.bot_has_permissions(ban_members=True)
     @commands.has_permissions(ban_members=True)
-    async def unban(
-        self,
-        ctx: commands.Context,
-        user_id: str
-    ):
+    async def unban(self, ctx, user_id: str):
         try:
             user = await self.bot.fetch_user(int(user_id))
             await ctx.guild.unban(user)
@@ -108,18 +100,15 @@ class Moderation(commands.Cog):
     # KICK
     # =========================
 
-    @commands.hybrid_command(
-        name="kick",
-        description="Kick a member from the server."
-    )
+    @commands.command(name="kick")
     @commands.bot_has_permissions(kick_members=True)
     @commands.has_permissions(kick_members=True)
     async def kick(
         self,
-        ctx: commands.Context,
+        ctx,
         member: discord.Member,
         *,
-        reason: str = "No reason provided."
+        reason="No reason provided."
     ):
         if not can_act_on(ctx.author, member):
             return await ctx.send(
@@ -152,33 +141,22 @@ class Moderation(commands.Cog):
     # TIMEOUT
     # =========================
 
-    @commands.hybrid_command(
-        name="timeout",
-        description="Timeout a member."
-    )
+    @commands.command(name="timeout")
     @commands.bot_has_permissions(moderate_members=True)
     @commands.has_permissions(moderate_members=True)
     async def timeout(
         self,
-        ctx: commands.Context,
+        ctx,
         member: discord.Member,
         minutes: int,
         *,
-        reason: str = "No reason provided."
+        reason="No reason provided."
     ):
-        if minutes < 1:
+        if minutes < 1 or minutes > 40320:
             return await ctx.send(
                 embed=error(
                     "Invalid Duration",
-                    "Timeout duration must be at least 1 minute."
-                )
-            )
-
-        if minutes > 40320:
-            return await ctx.send(
-                embed=error(
-                    "Invalid Duration",
-                    "Discord allows a maximum timeout of 28 days."
+                    "Timeout must be between 1 minute and 28 days."
                 )
             )
 
@@ -217,33 +195,22 @@ class Moderation(commands.Cog):
     # MUTE
     # =========================
 
-    @commands.hybrid_command(
-        name="mute",
-        description="Mute a member using Discord timeout."
-    )
+    @commands.command(name="mute")
     @commands.bot_has_permissions(moderate_members=True)
     @commands.has_permissions(moderate_members=True)
     async def mute(
         self,
-        ctx: commands.Context,
+        ctx,
         member: discord.Member,
         minutes: int = 10,
         *,
-        reason: str = "No reason provided."
+        reason="No reason provided."
     ):
-        if minutes < 1:
+        if minutes < 1 or minutes > 40320:
             return await ctx.send(
                 embed=error(
                     "Invalid Duration",
-                    "Duration must be at least 1 minute."
-                )
-            )
-
-        if minutes > 40320:
-            return await ctx.send(
-                embed=error(
-                    "Invalid Duration",
-                    "Maximum timeout duration is 28 days."
+                    "Duration must be between 1 minute and 28 days."
                 )
             )
 
@@ -265,7 +232,8 @@ class Moderation(commands.Cog):
                 embed=success(
                     "Member Muted",
                     f"**{member}** has been muted for "
-                    f"**{minutes} minute(s)**."
+                    f"**{minutes} minute(s)**.\n"
+                    f"**Reason:** {reason}"
                 )
             )
 
@@ -281,17 +249,10 @@ class Moderation(commands.Cog):
     # UNMUTE
     # =========================
 
-    @commands.hybrid_command(
-        name="unmute",
-        description="Remove a member's timeout."
-    )
+    @commands.command(name="unmute")
     @commands.bot_has_permissions(moderate_members=True)
     @commands.has_permissions(moderate_members=True)
-    async def unmute(
-        self,
-        ctx: commands.Context,
-        member: discord.Member
-    ):
+    async def unmute(self, ctx, member: discord.Member):
         if not can_act_on(ctx.author, member):
             return await ctx.send(
                 embed=error(
@@ -322,20 +283,15 @@ class Moderation(commands.Cog):
     # WARN
     # =========================
 
-    @commands.hybrid_command(
-        name="warn",
-        description="Warn a member."
-    )
+    @commands.command(name="warn")
     @commands.has_permissions(moderate_members=True)
     async def warn(
         self,
-        ctx: commands.Context,
+        ctx,
         member: discord.Member,
         *,
-        reason: str = "No reason provided."
+        reason="No reason provided."
     ):
-        from database.database import db
-
         if not can_act_on(ctx.author, member):
             return await ctx.send(
                 embed=error(
@@ -355,7 +311,8 @@ class Moderation(commands.Cog):
                 member.id,
                 ctx.author.id,
                 reason
-            )
+            ),
+            commit=True
         )
 
         count = await db.fetchone(
@@ -365,10 +322,7 @@ class Moderation(commands.Cog):
             WHERE guild_id = ?
             AND user_id = ?
             """,
-            (
-                ctx.guild.id,
-                member.id
-            )
+            (ctx.guild.id, member.id)
         )
 
         await ctx.send(
@@ -384,18 +338,9 @@ class Moderation(commands.Cog):
     # WARNINGS
     # =========================
 
-    @commands.hybrid_command(
-        name="warnings",
-        description="View a member's warnings."
-    )
+    @commands.command(name="warnings")
     @commands.has_permissions(moderate_members=True)
-    async def warnings(
-        self,
-        ctx: commands.Context,
-        member: discord.Member
-    ):
-        from database.database import db
-
+    async def warnings(self, ctx, member: discord.Member):
         rows = await db.fetchall(
             """
             SELECT moderator_id, reason, created_at
@@ -405,10 +350,7 @@ class Moderation(commands.Cog):
             ORDER BY id DESC
             LIMIT 15
             """,
-            (
-                ctx.guild.id,
-                member.id
-            )
+            (ctx.guild.id, member.id)
         )
 
         if not rows:
@@ -439,31 +381,15 @@ class Moderation(commands.Cog):
     # PURGE
     # =========================
 
-    @commands.hybrid_command(
-        name="purge",
-        aliases=["clear"],
-        description="Delete multiple messages."
-    )
+    @commands.command(name="purge", aliases=["clear"])
     @commands.bot_has_permissions(manage_messages=True)
     @commands.has_permissions(manage_messages=True)
-    async def purge(
-        self,
-        ctx: commands.Context,
-        amount: int
-    ):
-        if amount < 1:
+    async def purge(self, ctx, amount: int):
+        if amount < 1 or amount > 100:
             return await ctx.send(
                 embed=error(
                     "Invalid Amount",
-                    "Amount must be at least 1."
-                )
-            )
-
-        if amount > 100:
-            return await ctx.send(
-                embed=error(
-                    "Invalid Amount",
-                    "You can delete a maximum of 100 messages at once."
+                    "Choose an amount between 1 and 100."
                 )
             )
 
@@ -471,10 +397,12 @@ class Moderation(commands.Cog):
             limit=amount + 1
         )
 
+        count = max(0, len(deleted) - 1)
+
         message = await ctx.send(
             embed=success(
                 "Messages Cleared",
-                f"Deleted **{len(deleted) - 1}** message(s)."
+                f"Deleted **{count}** message(s)."
             )
         )
 
@@ -484,13 +412,10 @@ class Moderation(commands.Cog):
     # LOCK
     # =========================
 
-    @commands.hybrid_command(
-        name="lock",
-        description="Lock the current channel."
-    )
+    @commands.command(name="lock")
     @commands.bot_has_permissions(manage_channels=True)
     @commands.has_permissions(manage_channels=True)
-    async def lock(self, ctx: commands.Context):
+    async def lock(self, ctx):
         overwrite = ctx.channel.overwrites_for(
             ctx.guild.default_role
         )
@@ -513,13 +438,10 @@ class Moderation(commands.Cog):
     # UNLOCK
     # =========================
 
-    @commands.hybrid_command(
-        name="unlock",
-        description="Unlock the current channel."
-    )
+    @commands.command(name="unlock")
     @commands.bot_has_permissions(manage_channels=True)
     @commands.has_permissions(manage_channels=True)
-    async def unlock(self, ctx: commands.Context):
+    async def unlock(self, ctx):
         overwrite = ctx.channel.overwrites_for(
             ctx.guild.default_role
         )
@@ -542,17 +464,10 @@ class Moderation(commands.Cog):
     # SLOWMODE
     # =========================
 
-    @commands.hybrid_command(
-        name="slowmode",
-        description="Set channel slowmode."
-    )
+    @commands.command(name="slowmode")
     @commands.bot_has_permissions(manage_channels=True)
     @commands.has_permissions(manage_channels=True)
-    async def slowmode(
-        self,
-        ctx: commands.Context,
-        seconds: int
-    ):
+    async def slowmode(self, ctx, seconds: int):
         if seconds < 0 or seconds > 21600:
             return await ctx.send(
                 embed=error(
