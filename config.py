@@ -1,47 +1,91 @@
-import os
-from dotenv import load_dotenv
 
-load_dotenv()
+import discord
 
-# =========================
-# KYŌKA CONFIGURATION
-# =========================
-
-# Discord
-TOKEN = os.getenv("DISCORD_TOKEN")
-
-# Command prefix
-PREFIX = "k!"
-
-# Creator / Owner
-OWNER_ID = 1505515188991033409
-
-# Database
-DATABASE_PATH = os.getenv("DATABASE_PATH", "database/kyoka.db")
-
-# Bot settings
-BOT_NAME = "KYŌKA"
-VERSION = "1.0.0"
-
-# Environment
-ENVIRONMENT = os.getenv("ENVIRONMENT", "production")
-
-# Premium
-PREMIUM_ENABLED = True
-
-# AI
-AI_ENABLED = True
-
-# Music
-MUSIC_ENABLED = True
+from config import BOT_NAME, VERSION
 
 
-def is_owner(user_id: int) -> bool:
-    """Check whether a Discord user is the KYŌKA creator."""
-    return user_id == OWNER_ID
+def base_embed(
+    title: str = None,
+    description: str = None,
+    color: discord.Color = None
+) -> discord.Embed:
+    """Create a standard Nayoa embed."""
 
-
-if not TOKEN:
-    raise RuntimeError(
-        "DISCORD_TOKEN is missing. Add your bot token to the .env file."
+    embed = discord.Embed(
+        title=title,
+        description=description,
+        color=color or discord.Color.blurple(),
+        timestamp=discord.utils.utcnow()
     )
+
+    embed.set_footer(
+        text=f"{BOT_NAME} • v{VERSION}"
+    )
+
+    return embed
+
+
+def success(title="Success", description=None):
+    return base_embed(
+        title=title,
+        description=description,
+        color=discord.Color.green()
+    )
+
+
+def error(title="Error", description=None):
+    return base_embed(
+        title=title,
+        description=description,
+        color=discord.Color.red()
+    )
+
+
+def warning(title="Warning", description=None):
+    return base_embed(
+        title=title,
+        description=description,
+        color=discord.Color.orange()
+    )
+
+
+def info(title="Information", description=None):
+    return base_embed(
+        title=title,
+        description=description,
+        color=discord.Color.blue()
+    )
+
+
+def premium(
+    title="Nayoa 2.0 Premium",
+    description=None
+):
+    return base_embed(
+        title=title,
+        description=description,
+        color=discord.Color.gold()
+    )
+
+
+def creator(title="Creator", description=None):
+    return base_embed(
+        title=title,
+        description=description,
+        color=discord.Color.dark_red()
+    )
+
+
+def set_author(embed, user):
+    embed.set_author(
+        name=str(user),
+        icon_url=user.display_avatar.url
+    )
+    return embed
+
+
+def add_user_footer(embed, user):
+    embed.set_footer(
+        text=f"{BOT_NAME} • Requested by {user}"
+    )
+    return embed
