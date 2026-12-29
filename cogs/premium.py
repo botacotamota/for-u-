@@ -1,10 +1,14 @@
+
 import discord
 from discord.ext import commands
 from datetime import datetime, timedelta, timezone
 
-from config import OWNER_ID, PREMIUM_NAME
+from config import OWNER_ID, BOT_NAME
 from database.database import db
 from utils.embeds import success, error, info, premium
+
+
+PREMIUM_NAME = "Nayoa 2.0 Premium"
 
 
 class Premium(commands.Cog):
@@ -43,14 +47,10 @@ class Premium(commands.Cog):
             return True
 
         try:
-            expires = datetime.fromisoformat(
-                expires_at
-            )
+            expires = datetime.fromisoformat(expires_at)
 
             if expires.tzinfo is None:
-                expires = expires.replace(
-                    tzinfo=timezone.utc
-                )
+                expires = expires.replace(tzinfo=timezone.utc)
 
             if expires <= datetime.now(timezone.utc):
                 await db.execute(
@@ -61,7 +61,6 @@ class Premium(commands.Cog):
                     """,
                     (guild_id, user_id)
                 )
-
                 return False
 
         except (ValueError, TypeError):
@@ -89,13 +88,11 @@ class Premium(commands.Cog):
 
     @commands.hybrid_command(
         name="premium",
-        description="Check your KYŌKA Premium status."
+        description="Check your Nayoa Premium status."
     )
     @commands.guild_only()
-    async def premium_status(
-        self,
-        ctx: commands.Context
-    ):
+    async def premium_status(self, ctx: commands.Context):
+
         active = await self.user_has_premium(
             ctx.guild.id,
             ctx.author.id
@@ -121,24 +118,18 @@ class Premium(commands.Cog):
             WHERE guild_id = ?
             AND user_id = ?
             """,
-            (
-                ctx.guild.id,
-                ctx.author.id
-            )
+            (ctx.guild.id, ctx.author.id)
         )
 
         expires_at = row["expires_at"]
 
         try:
             timestamp = int(
-                datetime.fromisoformat(
-                    expires_at
-                ).timestamp()
+                datetime.fromisoformat(expires_at).timestamp()
             )
-
             expiry = f"<t:{timestamp}:R>"
 
-        except Exception:
+        except (ValueError, TypeError):
             expiry = "Unknown"
 
         await ctx.send(
@@ -153,11 +144,6 @@ class Premium(commands.Cog):
 
     # =========================================================
     # OWNER-ONLY PREMIUM ADD
-    #
-    # k!premiumadd @user 30
-    # /premiumadd @user 30
-    #
-    # ONLY OWNER_ID CAN USE THIS.
     # =========================================================
 
     @commands.hybrid_command(
@@ -171,6 +157,7 @@ class Premium(commands.Cog):
         user: discord.User,
         days: int = 30
     ):
+
         if not self.is_owner(ctx.author.id):
             await ctx.send(
                 embed=error(
@@ -179,18 +166,10 @@ class Premium(commands.Cog):
             )
             return
 
-        if days < 1:
+        if days < 1 or days > 3650:
             await ctx.send(
                 embed=error(
-                    "Premium duration must be at least 1 day."
-                )
-            )
-            return
-
-        if days > 3650:
-            await ctx.send(
-                embed=error(
-                    "Premium duration cannot exceed 3650 days."
+                    "Premium duration must be between 1 and 3650 days."
                 )
             )
             return
@@ -204,10 +183,7 @@ class Premium(commands.Cog):
             WHERE guild_id = ?
             AND user_id = ?
             """,
-            (
-                ctx.guild.id,
-                user.id
-            )
+            (ctx.guild.id, user.id)
         )
 
         if existing and existing["expires_at"]:
@@ -221,28 +197,14 @@ class Premium(commands.Cog):
                         tzinfo=timezone.utc
                     )
 
-                if current_expiry > now:
-                    expires_at = (
-                        current_expiry
-                        + timedelta(days=days)
-                    )
-                else:
-                    expires_at = (
-                        now
-                        + timedelta(days=days)
-                    )
+                base = current_expiry if current_expiry > now else now
 
-            except Exception:
-                expires_at = (
-                    now
-                    + timedelta(days=days)
-                )
-
+            except (ValueError, TypeError):
+                base = now
         else:
-            expires_at = (
-                now
-                + timedelta(days=days)
-            )
+            base = now
+
+        expires_at = base + timedelta(days=days)
 
         await db.execute(
             """
@@ -285,8 +247,6 @@ class Premium(commands.Cog):
 
     # =========================================================
     # OWNER-ONLY PREMIUM REMOVE
-    #
-    # k!premiumremove @user
     # =========================================================
 
     @commands.hybrid_command(
@@ -299,6 +259,7 @@ class Premium(commands.Cog):
         ctx: commands.Context,
         user: discord.User
     ):
+
         if not self.is_owner(ctx.author.id):
             await ctx.send(
                 embed=error(
@@ -313,10 +274,7 @@ class Premium(commands.Cog):
             WHERE guild_id = ?
             AND user_id = ?
             """,
-            (
-                ctx.guild.id,
-                user.id
-            )
+            (ctx.guild.id, user.id)
         )
 
         await self.log_owner_action(
@@ -346,6 +304,7 @@ class Premium(commands.Cog):
         ctx: commands.Context,
         user: discord.User
     ):
+
         if not self.is_owner(ctx.author.id):
             await ctx.send(
                 embed=error(
@@ -361,10 +320,7 @@ class Premium(commands.Cog):
             WHERE guild_id = ?
             AND user_id = ?
             """,
-            (
-                ctx.guild.id,
-                user.id
-            )
+            (ctx.guild.id, user.id)
         )
 
         if not row:
@@ -397,10 +353,8 @@ class Premium(commands.Cog):
         description="OWNER ONLY — List Premium users."
     )
     @commands.guild_only()
-    async def premium_list(
-        self,
-        ctx: commands.Context
-    ):
+    async def premium_list(self, ctx: commands.Context):
+
         if not self.is_owner(ctx.author.id):
             await ctx.send(
                 embed=error(
@@ -432,14 +386,8 @@ class Premium(commands.Cog):
         lines = []
 
         for index, row in enumerate(rows, 1):
-            member = ctx.guild.get_member(
-                row["user_id"]
-            )
-
-            if member:
-                name = member.mention
-            else:
-                name = f"`{row['user_id']}`"
+            member = ctx.guild.get_member(row["user_id"])
+            name = member.mention if member else f"`{row['user_id']}`"
 
             lines.append(
                 f"**{index}.** {name}\n"
@@ -455,8 +403,6 @@ class Premium(commands.Cog):
 
     # =========================================================
     # OWNER-ONLY SERVER PREMIUM
-    #
-    # k!premiumserver 30
     # =========================================================
 
     @commands.hybrid_command(
@@ -469,6 +415,7 @@ class Premium(commands.Cog):
         ctx: commands.Context,
         days: int = 30
     ):
+
         if not self.is_owner(ctx.author.id):
             await ctx.send(
                 embed=error(
@@ -477,18 +424,10 @@ class Premium(commands.Cog):
             )
             return
 
-        if days < 1:
+        if days < 1 or days > 3650:
             await ctx.send(
                 embed=error(
-                    "Duration must be at least 1 day."
-                )
-            )
-            return
-
-        if days > 3650:
-            await ctx.send(
-                embed=error(
-                    "Duration cannot exceed 3650 days."
+                    "Duration must be between 1 and 3650 days."
                 )
             )
             return
@@ -515,27 +454,14 @@ class Premium(commands.Cog):
                         tzinfo=timezone.utc
                     )
 
-                if current_expiry > now:
-                    expires_at = (
-                        current_expiry
-                        + timedelta(days=days)
-                    )
-                else:
-                    expires_at = (
-                        now
-                        + timedelta(days=days)
-                    )
+                base = current_expiry if current_expiry > now else now
 
-            except Exception:
-                expires_at = (
-                    now
-                    + timedelta(days=days)
-                )
+            except (ValueError, TypeError):
+                base = now
         else:
-            expires_at = (
-                now
-                + timedelta(days=days)
-            )
+            base = now
+
+        expires_at = base + timedelta(days=days)
 
         await db.execute(
             """
@@ -575,8 +501,7 @@ class Premium(commands.Cog):
 
         await ctx.send(
             embed=success(
-                f"💎 Server Premium enabled for "
-                f"**{days} days**."
+                f"💎 Server Premium enabled for **{days} days**."
             )
         )
 
@@ -589,10 +514,8 @@ class Premium(commands.Cog):
         description="OWNER ONLY — Check server Premium."
     )
     @commands.guild_only()
-    async def premium_check(
-        self,
-        ctx: commands.Context
-    ):
+    async def premium_check(self, ctx: commands.Context):
+
         if not self.is_owner(ctx.author.id):
             await ctx.send(
                 embed=error(
@@ -622,14 +545,10 @@ class Premium(commands.Cog):
 
         if expires_at:
             try:
-                expires = datetime.fromisoformat(
-                    expires_at
-                )
+                expires = datetime.fromisoformat(expires_at)
 
                 if expires.tzinfo is None:
-                    expires = expires.replace(
-                        tzinfo=timezone.utc
-                    )
+                    expires = expires.replace(tzinfo=timezone.utc)
 
                 if expires <= datetime.now(timezone.utc):
                     await db.execute(
@@ -648,7 +567,7 @@ class Premium(commands.Cog):
                     )
                     return
 
-            except Exception:
+            except (ValueError, TypeError):
                 pass
 
         await ctx.send(
@@ -660,6 +579,4 @@ class Premium(commands.Cog):
 
 
 async def setup(bot):
-    await bot.add_cog(
-        Premium(bot)
-    )
+    await bot.add_cog(Premium(bot))
