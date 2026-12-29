@@ -1,10 +1,13 @@
+
 import discord
 from discord.ext import commands
-from discord import app_commands
 import platform
 import time
 
 from config import PREFIX, BOT_NAME, VERSION
+
+
+PREFIXES = PREFIX if isinstance(PREFIX, (tuple, list)) else (PREFIX,)
 
 
 class Core(commands.Cog):
@@ -16,10 +19,10 @@ class Core(commands.Cog):
 
     @commands.Cog.listener()
     async def on_ready(self):
-        if getattr(self.bot, "_kyoka_ready", False):
+        if getattr(self.bot, "_core_ready", False):
             return
 
-        self.bot._kyoka_ready = True
+        self.bot._core_ready = True
 
         print("=" * 50)
         print(f"{BOT_NAME} is online!")
@@ -31,15 +34,12 @@ class Core(commands.Cog):
 
     # ---------------- PING ----------------
 
-    @commands.hybrid_command(
-        name="ping",
-        description="Check KYŌKA's latency."
-    )
+    @commands.command(name="ping")
     async def ping(self, ctx):
         latency = round(self.bot.latency * 1000)
 
         embed = discord.Embed(
-            title="🏓 KYŌKA Pong!",
+            title="🏓 Nayoa Pong!",
             color=discord.Color.green()
         )
 
@@ -59,10 +59,7 @@ class Core(commands.Cog):
 
     # ---------------- BOT INFO ----------------
 
-    @commands.hybrid_command(
-        name="botinfo",
-        description="View information about KYŌKA."
-    )
+    @commands.command(name="botinfo", aliases=["about"])
     async def botinfo(self, ctx):
         uptime = int(time.time() - self.start_time)
 
@@ -81,8 +78,8 @@ class Core(commands.Cog):
 
         embed = discord.Embed(
             title=f"✨ {BOT_NAME}",
-            description="All-in-one Discord community bot.",
-            color=discord.Color.blurple()
+            description="Your all-in-one Discord community assistant.",
+            color=discord.Color.gold()
         )
 
         if self.bot.user:
@@ -121,23 +118,20 @@ class Core(commands.Cog):
         )
 
         embed.add_field(
-            name="Prefix",
-            value=f"`{PREFIX}`",
+            name="Prefixes",
+            value="`$` and `?`",
             inline=True
         )
 
         embed.set_footer(
-            text="KYŌKA • Built for Discord communities"
+            text=f"{BOT_NAME} • v{VERSION}"
         )
 
         await ctx.send(embed=embed)
 
     # ---------------- SERVER COUNT ----------------
 
-    @commands.hybrid_command(
-        name="servers",
-        description="Show how many servers KYŌKA is in."
-    )
+    @commands.command(name="servers")
     async def servers(self, ctx):
         users = sum(
             guild.member_count or 0
@@ -145,8 +139,8 @@ class Core(commands.Cog):
         )
 
         embed = discord.Embed(
-            title="🌐 KYŌKA Network",
-            color=discord.Color.blurple()
+            title="🌐 Nayoa Network",
+            color=discord.Color.gold()
         )
 
         embed.add_field(
@@ -165,10 +159,7 @@ class Core(commands.Cog):
 
     # ---------------- UPTIME ----------------
 
-    @commands.hybrid_command(
-        name="uptime",
-        description="Show how long KYŌKA has been online."
-    )
+    @commands.command(name="uptime")
     async def uptime(self, ctx):
         seconds = int(time.time() - self.start_time)
 
@@ -177,7 +168,7 @@ class Core(commands.Cog):
         minutes, seconds = divmod(remainder, 60)
 
         embed = discord.Embed(
-            title="⏱️ KYŌKA Uptime",
+            title="⏱️ Nayoa Uptime",
             description=(
                 f"`{days}d {hours}h "
                 f"{minutes}m {seconds}s`"
@@ -189,10 +180,7 @@ class Core(commands.Cog):
 
     # ---------------- INVITE ----------------
 
-    @commands.hybrid_command(
-        name="invite",
-        description="Get KYŌKA's invite link."
-    )
+    @commands.command(name="invite")
     async def invite(self, ctx):
         if not self.bot.user:
             await ctx.send("❌ Bot information isn't ready yet.")
@@ -203,109 +191,135 @@ class Core(commands.Cog):
         invite_url = discord.utils.oauth_url(
             self.bot.user.id,
             permissions=permissions,
-            scopes=("bot", "applications.commands")
+            scopes=("bot",)
         )
 
         embed = discord.Embed(
-            title="🔗 Invite KYŌKA",
+            title="🔗 Invite Nayoa",
             description=(
                 f"[Click here to invite {BOT_NAME}]"
                 f"({invite_url})"
             ),
-            color=discord.Color.blurple()
+            color=discord.Color.gold()
         )
 
         await ctx.send(embed=embed)
 
     # ---------------- HELP ----------------
 
-    @commands.hybrid_command(
-        name="help",
-        description="Show KYŌKA's command categories."
-    )
-    async def help(self, ctx):
-        embed = discord.Embed(
-            title="📚 KYŌKA Help",
-            description=(
-                f"Use `{PREFIX}<command>` or `/command`.\n\n"
-                "Choose a category below or use the commands directly."
-            ),
-            color=discord.Color.blurple()
-        )
+    @commands.command(name="help")
+    async def help(self, ctx, category: str = None):
 
         categories = {
-            "🛡️ Moderation": "`ban`, `kick`, `timeout`, `warn`, `purge`",
-            "🤖 AutoMod": "`automod`",
-            "🎫 Tickets": "`ticketpanel`, `ticketsetup`",
-            "💰 Economy": "`balance`, `daily`, `work`, `pay`",
-            "🎮 Games": "`flip`, `mine`, `dice`, `rps`, `slots`",
-            "📈 Leveling": "`rank`, `level`, `leaderboard`",
-            "😴 AFK": "`afk`",
-            "🎁 Giveaways": "`giveaway`",
-            "⚙️ Utility": "`userinfo`, `serverinfo`, `avatar`",
-            "✨ Custom Commands": "`customadd`, `customlist`",
-            "🤖 AI": "`ai`, `ask`",
-            "🎵 Music": "`play`, `pause`, `skip`, `queue`",
+            "moderation": (
+                "🛡️ Moderation",
+                "`ban`, `kick`, `timeout`, `warn`, `purge`"
+            ),
+            "automod": (
+                "🤖 AutoMod",
+                "`automod`"
+            ),
+            "tickets": (
+                "🎫 Tickets",
+                "`ticketpanel`, `ticketsetup`"
+            ),
+            "economy": (
+                "💰 Economy",
+                "`balance`, `daily`, `work`, `pay`"
+            ),
+            "games": (
+                "🎮 Games",
+                "`dice`, `rps`, `quiz`, `guess`"
+            ),
+            "leveling": (
+                "📈 Leveling",
+                "`rank`, `level`, `leaderboard`"
+            ),
+            "afk": (
+                "😴 AFK",
+                "`afk`"
+            ),
+            "giveaways": (
+                "🎁 Giveaways",
+                "`giveaway`"
+            ),
+            "utility": (
+                "⚙️ Utility",
+                "`userinfo`, `serverinfo`, `avatar`"
+            ),
+            "custom": (
+                "✨ Custom Commands",
+                "`customadd`, `customlist`"
+            ),
+            "ai": (
+                "🤖 AI",
+                "`ai`, `ask`"
+            ),
+            "music": (
+                "🎵 Music",
+                "`play`, `pause`, `skip`, `queue`"
+            ),
         }
 
-        for name, value in categories.items():
+        if category:
+            key = category.lower()
+
+            if key not in categories:
+                await ctx.send(
+                    "❌ Category not found. Use `$help`."
+                )
+                return
+
+            name, value = categories[key]
+
+            embed = discord.Embed(
+                title=name,
+                description=value,
+                color=discord.Color.gold()
+            )
+
+            embed.set_footer(
+                text=f"{BOT_NAME} • Use $ or ?"
+            )
+
+            await ctx.send(embed=embed)
+            return
+
+        embed = discord.Embed(
+            title=f"📚 {BOT_NAME} Help",
+            description=(
+                "**Available prefixes:** `$` and `?`\n"
+                "**Examples:** `$ping` or `?ping`\n\n"
+                "Use `$help <category>` to view a category."
+            ),
+            color=discord.Color.gold()
+        )
+
+        for key, (name, value) in categories.items():
             embed.add_field(
                 name=name,
                 value=value,
                 inline=False
             )
 
+        embed.add_field(
+            name="⭐ General",
+            value="`ping`, `botinfo`, `servers`, `uptime`, `invite`",
+            inline=False
+        )
+
         embed.set_footer(
-            text=f"KYŌKA • Prefix: {PREFIX}"
+            text=f"{BOT_NAME} • v{VERSION}"
         )
 
         await ctx.send(embed=embed)
-
-    # ---------------- COMMAND ERROR ----------------
-
-    @commands.Cog.listener()
-    async def on_command_error(self, ctx, error):
-        if isinstance(error, commands.CommandNotFound):
-            return
-
-        if isinstance(error, commands.MissingRequiredArgument):
-            await ctx.send(
-                f"❌ Missing argument: `{error.param.name}`."
-            )
-            return
-
-        if isinstance(error, commands.MissingPermissions):
-            await ctx.send(
-                "❌ You don't have permission to use this command."
-            )
-            return
-
-        if isinstance(error, commands.BotMissingPermissions):
-            await ctx.send(
-                "❌ I don't have the required permissions "
-                "to perform that action."
-            )
-            return
-
-        if isinstance(error, commands.NoPrivateMessage):
-            await ctx.send(
-                "❌ This command can only be used inside a server."
-            )
-            return
-
-        print(
-            f"[COMMAND ERROR] "
-            f"{getattr(ctx.command, 'qualified_name', 'unknown')}: "
-            f"{error}"
-        )
 
     # ---------------- GUILD JOIN ----------------
 
     @commands.Cog.listener()
     async def on_guild_join(self, guild):
         print(
-            f"[GUILD JOIN] {guild.name} "
-            f"({guild.id})"
+            f"[GUILD JOIN] {guild.name} ({guild.id})"
         )
 
         owner = guild.owner
@@ -315,7 +329,7 @@ class Core(commands.Cog):
                 await owner.send(
                     f"👋 Thanks for adding **{BOT_NAME}** "
                     f"to **{guild.name}**!\n\n"
-                    f"Use `{PREFIX}help` to get started."
+                    "Use `$help` or `?help` to get started."
                 )
             except discord.Forbidden:
                 pass
@@ -325,8 +339,7 @@ class Core(commands.Cog):
     @commands.Cog.listener()
     async def on_guild_remove(self, guild):
         print(
-            f"[GUILD LEFT] {guild.name} "
-            f"({guild.id})"
+            f"[GUILD LEFT] {guild.name} ({guild.id})"
         )
 
 
