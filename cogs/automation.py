@@ -1,7 +1,6 @@
-import asyncio
-from datetime import datetime, timezone
 
 import discord
+from datetime import datetime, timezone
 from discord.ext import commands, tasks
 
 from database.database import db
@@ -17,10 +16,7 @@ class Automation(commands.Cog):
     def cog_unload(self):
         self.task_loop.cancel()
 
-    # =========================================================
     # DATABASE HELPERS
-    # =========================================================
-
     async def get_tasks(self, guild_id=None):
         if guild_id:
             return await db.fetchall(
@@ -41,40 +37,29 @@ class Automation(commands.Cog):
             """
         )
 
-    # =========================================================
     # AUTOMATION GROUP
-    # =========================================================
-
-    @commands.hybrid_group(
-        name="automation",
-        description="Manage automated server tasks."
-    )
+    @commands.group(name="automation", invoke_without_command=True)
     @commands.has_permissions(manage_guild=True)
     @guild_only()
     async def automation(self, ctx):
-        if ctx.invoked_subcommand is None:
-            await ctx.send(
-                embed=info(
-                    "⚙️ Automation",
-                    (
-                        "`k!automation add` — Create a scheduled message\n"
-                        "`k!automation list` — View automations\n"
-                        "`k!automation remove` — Remove an automation\n"
-                        "`k!automation trigger` — Create a keyword trigger\n"
-                        "`k!automation triggers` — View triggers\n"
-                        "`k!automation removetrigger` — Remove a trigger"
-                    )
+        await ctx.send(
+            embed=info(
+                "⚙️ Nayoa Automation",
+                (
+                    "`$automation add` — Create scheduled message\n"
+                    "`$automation list` — View automations\n"
+                    "`$automation remove` — Remove automation\n"
+                    "`$automation toggle` — Enable/disable automation\n"
+                    "`$automation trigger` — Create keyword trigger\n"
+                    "`$automation triggers` — View triggers\n"
+                    "`$automation removetrigger` — Remove trigger\n"
+                    "`$automation toggletrigger` — Toggle trigger"
                 )
             )
+        )
 
-    # =========================================================
     # ADD SCHEDULE
-    # =========================================================
-
-    @automation.command(
-        name="add",
-        description="Create a scheduled automation."
-    )
+    @automation.command(name="add")
     async def automation_add(
         self,
         ctx,
@@ -83,19 +68,17 @@ class Automation(commands.Cog):
         *,
         message: str
     ):
-        if interval < 10:
+        if interval < 10 or interval > 2592000:
             await ctx.send(
                 embed=error(
-                    "The minimum interval is **10 seconds**."
+                    "Interval must be between 10 seconds and 30 days."
                 )
             )
             return
 
-        if interval > 2592000:
+        if len(message) > 2000:
             await ctx.send(
-                embed=error(
-                    "The maximum interval is **30 days**."
-                )
+                embed=error("Message cannot exceed 2000 characters.")
             )
             return
 
@@ -103,13 +86,8 @@ class Automation(commands.Cog):
             """
             INSERT INTO automation_tasks
             (
-                guild_id,
-                channel_id,
-                message,
-                interval_seconds,
-                next_run,
-                enabled,
-                creator_id
+                guild_id, channel_id, message,
+                interval_seconds, next_run, enabled, creator_id
             )
             VALUES (?, ?, ?, ?, ?, 1, ?)
             """,
@@ -126,31 +104,20 @@ class Automation(commands.Cog):
 
         await ctx.send(
             embed=success(
-                "⚙️ Automation created.\n\n"
+                "Automation Created",
                 f"Channel: {channel.mention}\n"
                 f"Interval: `{interval}` seconds"
             )
         )
 
-    # =========================================================
     # LIST
-    # =========================================================
-
-    @automation.command(
-        name="list",
-        description="List scheduled automations."
-    )
+    @automation.command(name="list")
     async def automation_list(self, ctx):
-        rows = await self.get_tasks(
-            ctx.guild.id
-        )
+        rows = await self.get_tasks(ctx.guild.id)
 
         if not rows:
             await ctx.send(
-                embed=info(
-                    "⚙️ Automations",
-                    "No scheduled automations exist."
-                )
+                embed=info("Automations", "No scheduled automations exist.")
             )
             return
 
@@ -158,67 +125,39 @@ class Automation(commands.Cog):
 
         for row in rows:
             status = "🟢" if row["enabled"] else "🔴"
+            channel = ctx.guild.get_channel(int(row["channel_id"]))
 
-            channel = ctx.guild.get_channel(
-                int(row["channel_id"])
-            )
+            channel_name = channel.mention if channel else f"`{row['channel_id']}`"
+            preview = str(row["message"])[:50]
 
-            channel_name = (
-                channel.mention
-                if channel
-                else f"`{row['channel_id']}`"
-            )
-
-            preview = row["message"]
-
-            if len(preview) > 50:
-                preview = preview[:47] + "..."
+            if len(str(row["message"])) > 50:
+                preview += "..."
 
             lines.append(
                 f"{status} **ID `{row['id']}`**\n"
                 f"Channel: {channel_name}\n"
                 f"Every: `{row['interval_seconds']}s`\n"
-                f"Message: `{preview}`"
+                f"Message: {preview}"
             )
 
         await ctx.send(
-            embed=info(
-                "⚙️ Scheduled Automations",
-                "\n\n".join(lines)
-            )
+            embed=info("⚙️ Scheduled Automations", "\n\n".join(lines))
         )
 
-    # =========================================================
     # REMOVE
-    # =========================================================
-
-    @automation.command(
-        name="remove",
-        description="Remove a scheduled automation."
-    )
-    async def automation_remove(
-        self,
-        ctx,
-        automation_id: int
-    ):
+    @automation.command(name="remove")
+    async def automation_remove(self, ctx, automation_id: int):
         row = await db.fetchone(
             """
             SELECT *
             FROM automation_tasks
             WHERE id = ? AND guild_id = ?
             """,
-            (
-                automation_id,
-                ctx.guild.id
-            )
+            (automation_id, ctx.guild.id)
         )
 
         if not row:
-            await ctx.send(
-                embed=error(
-                    "Automation not found."
-                )
-            )
+            await ctx.send(embed=error("Automation not found."))
             return
 
         await db.execute(
@@ -226,50 +165,28 @@ class Automation(commands.Cog):
             DELETE FROM automation_tasks
             WHERE id = ? AND guild_id = ?
             """,
-            (
-                automation_id,
-                ctx.guild.id
-            ),
+            (automation_id, ctx.guild.id),
             commit=True
         )
 
         await ctx.send(
-            embed=success(
-                f"🗑️ Removed automation **#{automation_id}**."
-            )
+            embed=success(f"Removed automation **#{automation_id}**.")
         )
 
-    # =========================================================
-    # ENABLE / DISABLE
-    # =========================================================
-
-    @automation.command(
-        name="toggle",
-        description="Enable or disable an automation."
-    )
-    async def automation_toggle(
-        self,
-        ctx,
-        automation_id: int
-    ):
+    # TOGGLE AUTOMATION
+    @automation.command(name="toggle")
+    async def automation_toggle(self, ctx, automation_id: int):
         row = await db.fetchone(
             """
             SELECT *
             FROM automation_tasks
             WHERE id = ? AND guild_id = ?
             """,
-            (
-                automation_id,
-                ctx.guild.id
-            )
+            (automation_id, ctx.guild.id)
         )
 
         if not row:
-            await ctx.send(
-                embed=error(
-                    "Automation not found."
-                )
-            )
+            await ctx.send(embed=error("Automation not found."))
             return
 
         enabled = not bool(row["enabled"])
@@ -280,31 +197,19 @@ class Automation(commands.Cog):
             SET enabled = ?
             WHERE id = ? AND guild_id = ?
             """,
-            (
-                int(enabled),
-                automation_id,
-                ctx.guild.id
-            ),
+            (int(enabled), automation_id, ctx.guild.id),
             commit=True
         )
 
-        status = "enabled" if enabled else "disabled"
-
         await ctx.send(
             embed=success(
-                f"⚙️ Automation **#{automation_id}** is now "
-                f"**{status}**."
+                f"Automation **#{automation_id}** is now "
+                f"**{'enabled' if enabled else 'disabled'}**."
             )
         )
 
-    # =========================================================
-    # KEYWORD TRIGGER
-    # =========================================================
-
-    @automation.command(
-        name="trigger",
-        description="Create a keyword automation."
-    )
+    # CREATE KEYWORD TRIGGER
+    @automation.command(name="trigger")
     async def automation_trigger(
         self,
         ctx,
@@ -315,11 +220,11 @@ class Automation(commands.Cog):
         keyword = keyword.lower().strip()
 
         if len(keyword) < 2:
-            await ctx.send(
-                embed=error(
-                    "Keyword must contain at least 2 characters."
-                )
-            )
+            await ctx.send(embed=error("Keyword must contain at least 2 characters."))
+            return
+
+        if len(response) > 2000:
+            await ctx.send(embed=error("Response cannot exceed 2000 characters."))
             return
 
         existing = await db.fetchone(
@@ -328,55 +233,31 @@ class Automation(commands.Cog):
             FROM automation_triggers
             WHERE guild_id = ? AND keyword = ?
             """,
-            (
-                ctx.guild.id,
-                keyword
-            )
+            (ctx.guild.id, keyword)
         )
 
         if existing:
             await ctx.send(
-                embed=error(
-                    f"A trigger for `{keyword}` already exists."
-                )
+                embed=error(f"Trigger `{keyword}` already exists.")
             )
             return
 
         await db.execute(
             """
             INSERT INTO automation_triggers
-            (
-                guild_id,
-                keyword,
-                response,
-                enabled,
-                creator_id
-            )
+            (guild_id, keyword, response, enabled, creator_id)
             VALUES (?, ?, ?, 1, ?)
             """,
-            (
-                ctx.guild.id,
-                keyword,
-                response,
-                ctx.author.id
-            ),
+            (ctx.guild.id, keyword, response, ctx.author.id),
             commit=True
         )
 
         await ctx.send(
-            embed=success(
-                f"⚡ Trigger created for `{keyword}`."
-            )
+            embed=success(f"Keyword trigger created for `{keyword}`.")
         )
 
-    # =========================================================
-    # TRIGGER LIST
-    # =========================================================
-
-    @automation.command(
-        name="triggers",
-        description="List keyword triggers."
-    )
+    # LIST TRIGGERS
+    @automation.command(name="triggers")
     async def automation_triggers(self, ctx):
         rows = await db.fetchall(
             """
@@ -389,23 +270,17 @@ class Automation(commands.Cog):
         )
 
         if not rows:
-            await ctx.send(
-                embed=info(
-                    "⚡ Triggers",
-                    "No keyword triggers exist."
-                )
-            )
+            await ctx.send(embed=info("Triggers", "No triggers exist."))
             return
 
         lines = []
 
         for row in rows:
             status = "🟢" if row["enabled"] else "🔴"
+            response = str(row["response"])[:60]
 
-            response = row["response"]
-
-            if len(response) > 60:
-                response = response[:57] + "..."
+            if len(str(row["response"])) > 60:
+                response += "..."
 
             lines.append(
                 f"{status} **ID `{row['id']}`** "
@@ -413,43 +288,23 @@ class Automation(commands.Cog):
             )
 
         await ctx.send(
-            embed=info(
-                "⚡ Keyword Triggers",
-                "\n".join(lines)
-            )
+            embed=info("⚡ Keyword Triggers", "\n".join(lines))
         )
 
-    # =========================================================
     # REMOVE TRIGGER
-    # =========================================================
-
-    @automation.command(
-        name="removetrigger",
-        description="Remove a keyword trigger."
-    )
-    async def automation_remove_trigger(
-        self,
-        ctx,
-        trigger_id: int
-    ):
+    @automation.command(name="removetrigger")
+    async def automation_remove_trigger(self, ctx, trigger_id: int):
         row = await db.fetchone(
             """
             SELECT *
             FROM automation_triggers
             WHERE id = ? AND guild_id = ?
             """,
-            (
-                trigger_id,
-                ctx.guild.id
-            )
+            (trigger_id, ctx.guild.id)
         )
 
         if not row:
-            await ctx.send(
-                embed=error(
-                    "Trigger not found."
-                )
-            )
+            await ctx.send(embed=error("Trigger not found."))
             return
 
         await db.execute(
@@ -457,50 +312,28 @@ class Automation(commands.Cog):
             DELETE FROM automation_triggers
             WHERE id = ? AND guild_id = ?
             """,
-            (
-                trigger_id,
-                ctx.guild.id
-            ),
+            (trigger_id, ctx.guild.id),
             commit=True
         )
 
         await ctx.send(
-            embed=success(
-                f"🗑️ Removed trigger **#{trigger_id}**."
-            )
+            embed=success(f"Removed trigger **#{trigger_id}**.")
         )
 
-    # =========================================================
     # TOGGLE TRIGGER
-    # =========================================================
-
-    @automation.command(
-        name="toggletrigger",
-        description="Enable or disable a keyword trigger."
-    )
-    async def automation_toggle_trigger(
-        self,
-        ctx,
-        trigger_id: int
-    ):
+    @automation.command(name="toggletrigger")
+    async def automation_toggle_trigger(self, ctx, trigger_id: int):
         row = await db.fetchone(
             """
             SELECT *
             FROM automation_triggers
             WHERE id = ? AND guild_id = ?
             """,
-            (
-                trigger_id,
-                ctx.guild.id
-            )
+            (trigger_id, ctx.guild.id)
         )
 
         if not row:
-            await ctx.send(
-                embed=error(
-                    "Trigger not found."
-                )
-            )
+            await ctx.send(embed=error("Trigger not found."))
             return
 
         enabled = not bool(row["enabled"])
@@ -511,63 +344,44 @@ class Automation(commands.Cog):
             SET enabled = ?
             WHERE id = ? AND guild_id = ?
             """,
-            (
-                int(enabled),
-                trigger_id,
-                ctx.guild.id
-            ),
+            (int(enabled), trigger_id, ctx.guild.id),
             commit=True
         )
 
-        status = "enabled" if enabled else "disabled"
-
         await ctx.send(
             embed=success(
-                f"⚡ Trigger **#{trigger_id}** is now **{status}**."
+                f"Trigger **#{trigger_id}** is now "
+                f"**{'enabled' if enabled else 'disabled'}**."
             )
         )
 
-    # =========================================================
     # SCHEDULE LOOP
-    # =========================================================
-
     @tasks.loop(seconds=5)
     async def task_loop(self):
         try:
             rows = await self.get_tasks()
-
             now = datetime.now(timezone.utc).timestamp()
 
             for row in rows:
                 if not row["enabled"]:
                     continue
 
-                next_run = float(
-                    row["next_run"] or 0
-                )
-
-                if now < next_run:
+                if now < float(row["next_run"] or 0):
                     continue
 
-                guild = self.bot.get_guild(
-                    int(row["guild_id"])
-                )
+                guild = self.bot.get_guild(int(row["guild_id"]))
 
                 if not guild:
                     continue
 
-                channel = guild.get_channel(
-                    int(row["channel_id"])
-                )
+                channel = guild.get_channel(int(row["channel_id"]))
 
-                if not channel:
+                if not isinstance(channel, discord.TextChannel):
                     continue
-
-                message = row["message"]
 
                 try:
                     await channel.send(
-                        message,
+                        str(row["message"])[:2000],
                         allowed_mentions=discord.AllowedMentions(
                             everyone=False,
                             users=True,
@@ -576,7 +390,7 @@ class Automation(commands.Cog):
                     )
                 except discord.HTTPException as exc:
                     print(
-                        f"[KYŌKA] Automation send failed: "
+                        f"[Nayoa] Automation send failed: "
                         f"{type(exc).__name__}: {exc}"
                     )
 
@@ -595,7 +409,7 @@ class Automation(commands.Cog):
 
         except Exception as exc:
             print(
-                f"[KYŌKA] Automation loop error: "
+                f"[Nayoa] Automation loop error: "
                 f"{type(exc).__name__}: {exc}"
             )
 
@@ -603,19 +417,15 @@ class Automation(commands.Cog):
     async def before_task_loop(self):
         await self.bot.wait_until_ready()
 
-    # =========================================================
-    # MESSAGE TRIGGERS
-    # =========================================================
-
+    # KEYWORD MESSAGE LISTENER
     @commands.Cog.listener()
     async def on_message(self, message):
-        if message.author.bot:
+        if message.author.bot or not message.guild or not message.content:
             return
 
-        if not message.guild:
-            return
-
-        if not message.content:
+        # Do not trigger automations on bot command messages.
+        prefixes = ("$", "?")
+        if message.content.startswith(prefixes):
             return
 
         content = message.content.lower()
@@ -624,45 +434,34 @@ class Automation(commands.Cog):
             """
             SELECT *
             FROM automation_triggers
-            WHERE guild_id = ?
-            AND enabled = 1
+            WHERE guild_id = ? AND enabled = 1
             """,
             (message.guild.id,)
         )
 
-        if not rows:
-            return
-
         for row in rows:
-            keyword = str(
-                row["keyword"]
-            ).lower()
+            keyword = str(row["keyword"]).lower()
 
             if keyword not in content:
                 continue
 
-            response = row["response"]
+            response = str(row["response"])
 
             replacements = {
                 "{user}": message.author.mention,
                 "{username}": message.author.name,
                 "{displayname}": message.author.display_name,
                 "{server}": message.guild.name,
-                "{membercount}": str(
-                    message.guild.member_count
-                ),
+                "{membercount}": str(message.guild.member_count or 0),
                 "{channel}": message.channel.mention
             }
 
             for variable, value in replacements.items():
-                response = response.replace(
-                    variable,
-                    value
-                )
+                response = response.replace(variable, value)
 
             try:
                 await message.channel.send(
-                    response,
+                    response[:2000],
                     allowed_mentions=discord.AllowedMentions(
                         everyone=False,
                         users=True,
@@ -672,11 +471,8 @@ class Automation(commands.Cog):
             except discord.HTTPException:
                 pass
 
-            # One trigger response per message.
             break
 
 
 async def setup(bot):
-    await bot.add_cog(
-        Automation(bot)
-    )
+    await bot.add_cog(Automation(bot))
