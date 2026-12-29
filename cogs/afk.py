@@ -11,14 +11,8 @@ class AFK(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    # =========================
     # AFK COMMAND
-    # =========================
-
-    @commands.hybrid_command(
-        name="afk",
-        description="Set or remove your AFK status."
-    )
+    @commands.command(name="afk")
     async def afk(
         self,
         ctx: commands.Context,
@@ -28,8 +22,7 @@ class AFK(commands.Cog):
         await db.ensure_user(ctx.author.id)
         user = await db.get_user(ctx.author.id)
 
-        # Remove existing AFK
-        if user["afk"]:
+        if user and user["afk"]:
             await db.execute(
                 """
                 UPDATE users
@@ -49,7 +42,6 @@ class AFK(commands.Cog):
                 )
             )
 
-        # Enable AFK
         reason = reason[:500]
         now = datetime.now(timezone.utc).isoformat()
 
@@ -72,17 +64,14 @@ class AFK(commands.Cog):
             )
         )
 
-    # =========================
     # MESSAGE LISTENER
-    # =========================
-
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
 
         if message.author.bot or message.guild is None:
             return
 
-        # Check message author AFK
+        # Remove AFK when author sends a message
         author = await db.get_user(message.author.id)
 
         if author and author["afk"]:
@@ -113,7 +102,6 @@ class AFK(commands.Cog):
         already_replied = set()
 
         for member in message.mentions:
-
             if member.bot or member.id in already_replied:
                 continue
 
@@ -127,7 +115,6 @@ class AFK(commands.Cog):
             reason = user["afk_reason"] or "AFK"
             duration_text = ""
 
-            # Calculate AFK duration
             if user["afk_since"]:
                 try:
                     started = datetime.fromisoformat(
@@ -176,7 +163,6 @@ class AFK(commands.Cog):
                 except (ValueError, TypeError, OverflowError):
                     duration_text = ""
 
-            # Send AFK notification
             await message.channel.send(
                 embed=info(
                     f"{member.display_name} is AFK",
