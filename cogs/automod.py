@@ -1,3 +1,4 @@
+
 import re
 import time
 from collections import defaultdict, deque
@@ -15,17 +16,14 @@ class AutoMod(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-        # guild_id -> user_id -> message timestamps
         self.spam_tracker = defaultdict(
             lambda: defaultdict(deque)
         )
 
-        # guild_id -> user_id -> strike count
         self.strikes = defaultdict(
             lambda: defaultdict(int)
         )
 
-        # Default configuration.
         self.defaults = {
             "anti_spam": 1,
             "anti_invite": 1,
@@ -40,9 +38,7 @@ class AutoMod(commands.Cog):
             "examplebadword",
         }
 
-    # =========================================================
-    # DATABASE
-    # =========================================================
+    # ---------------- DATABASE ----------------
 
     async def get_settings(self, guild_id: int):
         row = await db.fetchone(
@@ -92,9 +88,7 @@ class AutoMod(commands.Cog):
             (guild_id,)
         )
 
-    # =========================================================
-    # HELPERS
-    # =========================================================
+    # ---------------- HELPERS ----------------
 
     def is_invite(self, content: str):
         patterns = [
@@ -104,11 +98,7 @@ class AutoMod(commands.Cog):
         ]
 
         return any(
-            re.search(
-                pattern,
-                content,
-                re.IGNORECASE
-            )
+            re.search(pattern, content, re.IGNORECASE)
             for pattern in patterns
         )
 
@@ -135,26 +125,19 @@ class AutoMod(commands.Cog):
         member: discord.Member,
         reason: str
     ):
-        guild_id = guild.id
-        user_id = member.id
+        self.strikes[guild.id][member.id] += 1
 
-        self.strikes[guild_id][user_id] += 1
-
-        strikes = self.strikes[
-            guild_id
-        ][user_id]
+        strikes = self.strikes[guild.id][member.id]
 
         if strikes < 3:
             return
 
-        self.strikes[
-            guild_id
-        ][user_id] = 0
+        self.strikes[guild.id][member.id] = 0
 
         try:
             await member.timeout(
                 timedelta(minutes=5),
-                reason=f"KYŌKA AutoMod: {reason}"
+                reason=f"Nayoa AutoMod: {reason}"
             )
         except discord.HTTPException:
             pass
@@ -170,74 +153,57 @@ class AutoMod(commands.Cog):
             return False
 
         try:
-            warning = await message.channel.send(
+            await message.channel.send(
                 f"🛡️ {message.author.mention}, "
                 f"your message was removed: **{reason}**.",
                 delete_after=5
             )
-
-            return warning
-
+            return True
         except discord.HTTPException:
             return True
 
-    # =========================================================
-    # AUTOMOD GROUP
-    # =========================================================
+    # ---------------- AUTOMOD GROUP ----------------
 
-    @commands.hybrid_group(
+    @commands.group(
         name="automod",
-        description="Configure KYŌKA AutoMod."
+        invoke_without_command=True
     )
     @commands.has_permissions(manage_guild=True)
     @guild_only()
     async def automod(self, ctx):
-        if ctx.invoked_subcommand is None:
-            await ctx.send(
-                embed=info(
-                    "🛡️ AutoMod",
-                    (
-                        "`k!automod enable <setting>`\n"
-                        "`k!automod disable <setting>`\n"
-                        "`k!automod status`\n"
-                        "`k!automod setting <setting> <on/off>`\n\n"
-                        "**Settings:**\n"
-                        "`anti_spam`\n"
-                        "`anti_invite`\n"
-                        "`link_filter`\n"
-                        "`bad_words`\n"
-                        "`mention_spam`\n"
-                        "`anti_raid`"
-                    )
-                )
+        embed = info(
+            "🛡️ Nayoa AutoMod",
+            (
+                "`$automod enable <setting>`\n"
+                "`$automod disable <setting>`\n"
+                "`$automod setting <setting> <on/off>`\n"
+                "`$automod status`\n\n"
+                "**Settings:**\n"
+                "`anti_spam`\n"
+                "`anti_invite`\n"
+                "`link_filter`\n"
+                "`bad_words`\n"
+                "`mention_spam`\n"
+                "`anti_raid`\n\n"
+                "You can also use `?` instead of `$`."
             )
+        )
 
-    # =========================================================
-    # ENABLE
-    # =========================================================
+        await ctx.send(embed=embed)
 
-    @automod.command(
-        name="enable",
-        description="Enable an AutoMod protection."
-    )
-    async def automod_enable(
-        self,
-        ctx,
-        setting: str
-    ):
+    # ---------------- ENABLE ----------------
+
+    @automod.command(name="enable")
+    async def automod_enable(self, ctx, setting: str):
         setting = setting.lower()
 
         if setting not in self.defaults:
             await ctx.send(
-                embed=error(
-                    "Unknown AutoMod setting."
-                )
+                embed=error("Unknown AutoMod setting.")
             )
             return
 
-        await self.get_settings(
-            ctx.guild.id
-        )
+        await self.get_settings(ctx.guild.id)
 
         await db.execute(
             f"""
@@ -255,32 +221,19 @@ class AutoMod(commands.Cog):
             )
         )
 
-    # =========================================================
-    # DISABLE
-    # =========================================================
+    # ---------------- DISABLE ----------------
 
-    @automod.command(
-        name="disable",
-        description="Disable an AutoMod protection."
-    )
-    async def automod_disable(
-        self,
-        ctx,
-        setting: str
-    ):
+    @automod.command(name="disable")
+    async def automod_disable(self, ctx, setting: str):
         setting = setting.lower()
 
         if setting not in self.defaults:
             await ctx.send(
-                embed=error(
-                    "Unknown AutoMod setting."
-                )
+                embed=error("Unknown AutoMod setting.")
             )
             return
 
-        await self.get_settings(
-            ctx.guild.id
-        )
+        await self.get_settings(ctx.guild.id)
 
         await db.execute(
             f"""
@@ -298,14 +251,9 @@ class AutoMod(commands.Cog):
             )
         )
 
-    # =========================================================
-    # SETTING
-    # =========================================================
+    # ---------------- SETTING ----------------
 
-    @automod.command(
-        name="setting",
-        description="Enable or disable an AutoMod setting."
-    )
+    @automod.command(name="setting")
     async def automod_setting(
         self,
         ctx,
@@ -317,26 +265,16 @@ class AutoMod(commands.Cog):
 
         if setting not in self.defaults:
             await ctx.send(
-                embed=error(
-                    "Unknown AutoMod setting."
-                )
+                embed=error("Unknown AutoMod setting.")
             )
             return
 
         enabled_values = {
-            "on",
-            "enable",
-            "enabled",
-            "true",
-            "1"
+            "on", "enable", "enabled", "true", "1"
         }
 
         disabled_values = {
-            "off",
-            "disable",
-            "disabled",
-            "false",
-            "0"
+            "off", "disable", "disabled", "false", "0"
         }
 
         if state in enabled_values:
@@ -345,15 +283,11 @@ class AutoMod(commands.Cog):
             value = 0
         else:
             await ctx.send(
-                embed=error(
-                    "State must be `on` or `off`."
-                )
+                embed=error("State must be `on` or `off`.")
             )
             return
 
-        await self.get_settings(
-            ctx.guild.id
-        )
+        await self.get_settings(ctx.guild.id)
 
         await db.execute(
             f"""
@@ -361,18 +295,11 @@ class AutoMod(commands.Cog):
             SET {setting} = ?
             WHERE guild_id = ?
             """,
-            (
-                value,
-                ctx.guild.id
-            ),
+            (value, ctx.guild.id),
             commit=True
         )
 
-        status = (
-            "enabled"
-            if value
-            else "disabled"
-        )
+        status = "enabled" if value else "disabled"
 
         await ctx.send(
             embed=success(
@@ -380,18 +307,11 @@ class AutoMod(commands.Cog):
             )
         )
 
-    # =========================================================
-    # STATUS
-    # =========================================================
+    # ---------------- STATUS ----------------
 
-    @automod.command(
-        name="status",
-        description="Show AutoMod configuration."
-    )
+    @automod.command(name="status")
     async def automod_status(self, ctx):
-        settings = await self.get_settings(
-            ctx.guild.id
-        )
+        settings = await self.get_settings(ctx.guild.id)
 
         names = {
             "anti_spam": "Anti-Spam",
@@ -405,13 +325,10 @@ class AutoMod(commands.Cog):
         lines = []
 
         for key, name in names.items():
-            enabled = bool(
-                settings[key]
-            )
+            enabled = bool(settings[key])
 
             lines.append(
-                f"{'🟢' if enabled else '🔴'} "
-                f"**{name}**"
+                f"{'🟢' if enabled else '🔴'} **{name}**"
             )
 
         await ctx.send(
@@ -421,63 +338,43 @@ class AutoMod(commands.Cog):
             )
         )
 
-    # =========================================================
-    # MESSAGE MODERATION
-    # =========================================================
+    # ---------------- MESSAGE MODERATION ----------------
 
     @commands.Cog.listener()
-    async def on_message(
-        self,
-        message: discord.Message
-    ):
+    async def on_message(self, message: discord.Message):
         if message.author.bot:
             return
 
-        if not message.guild:
+        if not message.guild or not message.content:
             return
 
-        if not message.content:
+        if not isinstance(message.author, discord.Member):
             return
 
-        if not isinstance(
-            message.author,
-            discord.Member
-        ):
+        # Don't moderate server administrators.
+        if message.author.guild_permissions.manage_messages:
             return
 
-        settings = await self.get_settings(
-            message.guild.id
-        )
-
+        settings = await self.get_settings(message.guild.id)
         content = message.content
 
-        # -----------------------------------------------------
-        # ANTI-SPAM
-        # -----------------------------------------------------
-
+        # Anti-spam
         if settings["anti_spam"]:
-            guild_id = message.guild.id
-            user_id = message.author.id
-
             timestamps = self.spam_tracker[
-                guild_id
-            ][user_id]
+                message.guild.id
+            ][message.author.id]
 
             now = time.monotonic()
-
             timestamps.append(now)
 
-            while timestamps and (
-                now - timestamps[0] > 8
-            ):
+            while timestamps and now - timestamps[0] > 8:
                 timestamps.popleft()
 
             if len(timestamps) >= 6:
                 timestamps.clear()
 
                 deleted = await self.delete_message(
-                    message,
-                    "spam"
+                    message, "spam"
                 )
 
                 if deleted:
@@ -489,23 +386,16 @@ class AutoMod(commands.Cog):
 
                 return
 
-        # -----------------------------------------------------
-        # MENTION SPAM
-        # -----------------------------------------------------
-
+        # Mention spam
         if settings["mention_spam"]:
             mention_count = (
                 len(message.mentions)
                 + len(message.role_mentions)
             )
 
-            if (
-                mention_count >= 5
-                or message.mention_everyone
-            ):
+            if mention_count >= 5 or message.mention_everyone:
                 deleted = await self.delete_message(
-                    message,
-                    "mention spam"
+                    message, "mention spam"
                 )
 
                 if deleted:
@@ -517,14 +407,8 @@ class AutoMod(commands.Cog):
 
                 return
 
-        # -----------------------------------------------------
-        # ANTI INVITE
-        # -----------------------------------------------------
-
-        if (
-            settings["anti_invite"]
-            and self.is_invite(content)
-        ):
+        # Anti-invite
+        if settings["anti_invite"] and self.is_invite(content):
             deleted = await self.delete_message(
                 message,
                 "Discord invite links are not allowed"
@@ -539,17 +423,11 @@ class AutoMod(commands.Cog):
 
             return
 
-        # -----------------------------------------------------
-        # LINK FILTER
-        # -----------------------------------------------------
-
-        if (
-            settings["link_filter"]
-            and self.contains_link(content)
-        ):
+        # Link filter
+        if settings["link_filter"] and self.contains_link(content):
             deleted = await self.delete_message(
                 message,
-                "links are not allowed"
+                "Links are not allowed"
             )
 
             if deleted:
@@ -561,14 +439,8 @@ class AutoMod(commands.Cog):
 
             return
 
-        # -----------------------------------------------------
-        # BAD WORDS
-        # -----------------------------------------------------
-
-        if (
-            settings["bad_words"]
-            and self.contains_bad_word(content)
-        ):
+        # Bad words
+        if settings["bad_words"] and self.contains_bad_word(content):
             deleted = await self.delete_message(
                 message,
                 "inappropriate language"
@@ -583,32 +455,22 @@ class AutoMod(commands.Cog):
 
             return
 
-    # =========================================================
-    # ANTI RAID
-    # =========================================================
+    # ---------------- ANTI RAID ----------------
 
     @commands.Cog.listener()
-    async def on_member_join(
-        self,
-        member: discord.Member
-    ):
+    async def on_member_join(self, member: discord.Member):
         if member.bot:
             return
 
-        settings = await self.get_settings(
-            member.guild.id
-        )
+        settings = await self.get_settings(member.guild.id)
 
         if not settings["anti_raid"]:
             return
 
         account_age = (
-            discord.utils.utcnow()
-            - member.created_at
+            discord.utils.utcnow() - member.created_at
         )
 
-        # Accounts younger than 24 hours
-        # are flagged for staff attention.
         if account_age.total_seconds() < 86400:
             channel = member.guild.system_channel
 
@@ -617,7 +479,7 @@ class AutoMod(commands.Cog):
 
             try:
                 await channel.send(
-                    f"🛡️ **AutoMod Alert:** "
+                    f"🛡️ **Nayoa AutoMod Alert:** "
                     f"{member.mention} joined with an account "
                     f"younger than **24 hours**.",
                     allowed_mentions=discord.AllowedMentions(
@@ -632,6 +494,4 @@ class AutoMod(commands.Cog):
 
 
 async def setup(bot):
-    await bot.add_cog(
-        AutoMod(bot)
-    )
+    await bot.add_cog(AutoMod(bot))
