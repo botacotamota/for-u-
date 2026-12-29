@@ -1,3 +1,4 @@
+
 import discord
 from discord.ext import commands
 
@@ -16,9 +17,8 @@ class OwnerCog(commands.Cog):
         await ctx.send(
             embed=error(
                 "Access Denied",
-                "This command is restricted to the KYŌKA creator."
-            ),
-            ephemeral=True
+                f"This command is restricted to the {BOT_NAME} creator."
+            )
         )
 
     async def check_owner(self, ctx):
@@ -36,7 +36,7 @@ class OwnerCog(commands.Cog):
             return
 
         embed = creator(
-            "KYŌKA — Creator Panel",
+            f"{BOT_NAME} — Creator Panel",
             (
                 f"**Bot:** {BOT_NAME}\n"
                 f"**Version:** `{VERSION}`\n"
@@ -45,12 +45,11 @@ class OwnerCog(commands.Cog):
                 f"**Owner ID:** `{OWNER_ID}`"
             )
         )
-
         await ctx.send(embed=embed)
 
     @commands.hybrid_command(
         name="setstatus",
-        description="Creator only: change KYŌKA's status."
+        description="Creator only: change bot status."
     )
     async def setstatus(self, ctx, *, status: str):
         if not await self.check_owner(ctx):
@@ -64,7 +63,7 @@ class OwnerCog(commands.Cog):
         await ctx.send(
             embed=success(
                 "Status Updated",
-                f"KYŌKA status changed to:\n**{status}**"
+                f"{BOT_NAME} status changed to:\n**{status}**"
             )
         )
 
@@ -80,15 +79,11 @@ class OwnerCog(commands.Cog):
 
         if mode not in ("on", "off"):
             await ctx.send(
-                embed=error(
-                    "Invalid Mode",
-                    "Use `on` or `off`."
-                )
+                embed=error("Invalid Mode", "Use `on` or `off`.")
             )
             return
 
         self.bot.maintenance_mode = mode == "on"
-
         state = "enabled 🔒" if mode == "on" else "disabled 🔓"
 
         await ctx.send(
@@ -115,29 +110,20 @@ class OwnerCog(commands.Cog):
             )
 
         if not lines:
-            lines.append("KYŌKA isn't in any servers.")
+            lines.append(f"{BOT_NAME} isn't in any servers.")
 
         text = "\n\n".join(lines)
 
         if len(text) > 4000:
             text = text[:3900] + "\n..."
 
-        await ctx.send(
-            embed=creator(
-                "KYŌKA Servers",
-                text
-            )
-        )
+        await ctx.send(embed=creator(f"{BOT_NAME} Servers", text))
 
     @commands.hybrid_command(
         name="serverinfo",
         description="Creator only: inspect a server."
     )
-    async def serverinfo(
-        self,
-        ctx,
-        guild_id: str = None
-    ):
+    async def serverinfo(self, ctx, guild_id: str = None):
         if not await self.check_owner(ctx):
             return
 
@@ -153,7 +139,7 @@ class OwnerCog(commands.Cog):
             await ctx.send(
                 embed=error(
                     "Server Not Found",
-                    "KYŌKA isn't connected to that server."
+                    f"{BOT_NAME} isn't connected to that server."
                 )
             )
             return
@@ -180,7 +166,7 @@ class OwnerCog(commands.Cog):
 
     @commands.hybrid_command(
         name="leave",
-        description="Creator only: make KYŌKA leave a server."
+        description="Creator only: make bot leave a server."
     )
     async def leave(self, ctx, guild_id: str):
         if not await self.check_owner(ctx):
@@ -195,7 +181,7 @@ class OwnerCog(commands.Cog):
             await ctx.send(
                 embed=error(
                     "Server Not Found",
-                    "KYŌKA isn't connected to that server."
+                    f"{BOT_NAME} isn't connected to that server."
                 )
             )
             return
@@ -208,7 +194,7 @@ class OwnerCog(commands.Cog):
         await ctx.send(
             embed=success(
                 "Server Left",
-                f"KYŌKA left **{guild_name}** (`{guild_id_int}`)."
+                f"{BOT_NAME} left **{guild_name}** (`{guild_id_int}`)."
             )
         )
 
@@ -245,27 +231,23 @@ class OwnerCog(commands.Cog):
         await ctx.send(
             embed=success(
                 "Broadcast Complete",
-                (
-                    f"**Sent:** `{sent}`\n"
-                    f"**Failed:** `{failed}`"
-                )
+                f"**Sent:** `{sent}`\n**Failed:** `{failed}`"
             )
         )
 
     @commands.hybrid_command(
         name="globalmsg",
-        description="Creator only: send a global KYŌKA message."
+        description="Creator only: send a global bot message."
     )
     async def globalmsg(self, ctx, *, message: str):
         if not await self.check_owner(ctx):
             return
 
         embed = discord.Embed(
-            title="KYŌKA",
+            title=BOT_NAME,
             description=message,
             color=discord.Color.dark_purple()
         )
-
         embed.set_footer(text="Creator Broadcast")
 
         sent = 0
@@ -307,7 +289,6 @@ class OwnerCog(commands.Cog):
 
         try:
             synced = await self.bot.tree.sync()
-
             await ctx.send(
                 embed=success(
                     "Commands Synced",
@@ -331,20 +312,17 @@ class OwnerCog(commands.Cog):
             return
 
         extension = cog
-
         if not extension.startswith("cogs."):
             extension = f"cogs.{extension}"
 
         try:
             await self.bot.reload_extension(extension)
-
             await ctx.send(
                 embed=success(
                     "Cog Reloaded",
                     f"Successfully reloaded `{extension}`."
                 )
             )
-
         except Exception as exc:
             await ctx.send(
                 embed=error(
@@ -355,7 +333,7 @@ class OwnerCog(commands.Cog):
 
     @commands.hybrid_command(
         name="shutdown",
-        description="Creator only: shut down KYŌKA."
+        description="Creator only: shut down bot."
     )
     async def shutdown(self, ctx):
         if not await self.check_owner(ctx):
@@ -363,11 +341,10 @@ class OwnerCog(commands.Cog):
 
         await ctx.send(
             embed=success(
-                "KYŌKA Shutdown",
+                f"{BOT_NAME} Shutdown",
                 "Shutting down the bot..."
             )
         )
-
         await self.bot.close()
 
     @commands.hybrid_command(
@@ -381,7 +358,7 @@ class OwnerCog(commands.Cog):
         latency = round(self.bot.latency * 1000)
 
         embed = creator(
-            "KYŌKA Debug",
+            f"{BOT_NAME} Debug",
             (
                 f"**Latency:** `{latency}ms`\n"
                 f"**Guilds:** `{len(self.bot.guilds)}`\n"
@@ -389,7 +366,6 @@ class OwnerCog(commands.Cog):
                 f"**Commands:** `{len(self.bot.tree.get_commands())}`"
             )
         )
-
         await ctx.send(embed=embed)
 
 
