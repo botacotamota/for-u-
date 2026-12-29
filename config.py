@@ -1,91 +1,82 @@
 
-import discord
+import os
+from dotenv import load_dotenv
 
-from config import BOT_NAME, VERSION
+# Load environment variables
+load_dotenv()
 
+# ==============================
+# BOT INFORMATION
+# ==============================
 
-def base_embed(
-    title: str = None,
-    description: str = None,
-    color: discord.Color = None
-) -> discord.Embed:
-    """Create a standard Nayoa embed."""
+BOT_NAME = "Nayoa 2.0 Premium"
+VERSION = "2.0.0"
 
-    embed = discord.Embed(
-        title=title,
-        description=description,
-        color=color or discord.Color.blurple(),
-        timestamp=discord.utils.utcnow()
+# ==============================
+# BOT PREFIXES
+# ==============================
+
+PREFIX = ("$", "?")
+
+# ==============================
+# BOT TOKEN
+# ==============================
+
+TOKEN = os.getenv("DISCORD_TOKEN")
+
+# ==============================
+# OWNER INFORMATION
+# ==============================
+
+OWNER_ID = 1504060916575113307
+
+# ==============================
+# DATABASE
+# ==============================
+
+DATABASE_PATH = os.getenv(
+    "DATABASE_PATH",
+    "database/nayoa.db"
+)
+
+# ==============================
+# ENVIRONMENT
+# ==============================
+
+ENVIRONMENT = os.getenv("ENVIRONMENT", "production")
+
+# ==============================
+# FEATURES
+# ==============================
+
+PREMIUM_ENABLED = True
+AI_ENABLED = True
+MUSIC_ENABLED = True
+ECONOMY_ENABLED = True
+SHOP_ENABLED = True
+TICKETS_ENABLED = True
+GAMES_ENABLED = True
+MODERATION_ENABLED = True
+
+# ==============================
+# BOT STATUS
+# ==============================
+
+STATUS_TEXT = "Nayoa 2.0 Premium | $help | ?help"
+
+# ==============================
+# OWNER CHECK
+# ==============================
+
+def is_owner(user_id: int) -> bool:
+    return user_id == OWNER_ID
+
+# ==============================
+# TOKEN VALIDATION
+# ==============================
+
+if not TOKEN:
+    raise RuntimeError(
+        "DISCORD_TOKEN is missing! "
+        "Add your bot token to the hosting environment variables."
     )
-
-    embed.set_footer(
-        text=f"{BOT_NAME} • v{VERSION}"
-    )
-
-    return embed
-
-
-def success(title="Success", description=None):
-    return base_embed(
-        title=title,
-        description=description,
-        color=discord.Color.green()
-    )
-
-
-def error(title="Error", description=None):
-    return base_embed(
-        title=title,
-        description=description,
-        color=discord.Color.red()
-    )
-
-
-def warning(title="Warning", description=None):
-    return base_embed(
-        title=title,
-        description=description,
-        color=discord.Color.orange()
-    )
-
-
-def info(title="Information", description=None):
-    return base_embed(
-        title=title,
-        description=description,
-        color=discord.Color.blue()
-    )
-
-
-def premium(
-    title="Nayoa 2.0 Premium",
-    description=None
-):
-    return base_embed(
-        title=title,
-        description=description,
-        color=discord.Color.gold()
-    )
-
-
-def creator(title="Creator", description=None):
-    return base_embed(
-        title=title,
-        description=description,
-        color=discord.Color.dark_red()
-    )
-
-
-def set_author(embed, user):
-    embed.set_author(
-        name=str(user),
-        icon_url=user.display_avatar.url
-    )
-    return embed
-
-
-def add_user_footer(embed, user):
-    embed.set_footer(
-        text=f"{BOT_NAME} • Requested by {user}"
-    )
-    return embed
