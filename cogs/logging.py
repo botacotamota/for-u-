@@ -1,17 +1,24 @@
+
 import discord
 from discord.ext import commands
 
+from database.database import db
+from utils.checks import guild_only
+from utils.embeds import success, error, info
+
 
 class LoggingCog(commands.Cog):
+
     def __init__(self, bot):
         self.bot = bot
-        self.db = bot.db
+        self.db = db
 
-    # =========================
+    # =====================================================
     # DATABASE
-    # =========================
+    # =====================================================
 
-    async def get_settings(self, guild_id):
+    async def get_settings(self, guild_id: int):
+
         row = await self.db.fetchone(
             """
             SELECT *
@@ -35,7 +42,8 @@ class LoggingCog(commands.Cog):
                 )
                 VALUES (?, NULL, 1, 1, 1, 1)
                 """,
-                (guild_id,)
+                (guild_id,),
+                commit=True
             )
 
             row = await self.db.fetchone(
@@ -49,7 +57,8 @@ class LoggingCog(commands.Cog):
 
         return row
 
-    async def is_enabled(self, guild_id, category):
+    async def is_enabled(self, guild_id: int, category: str):
+
         settings = await self.get_settings(guild_id)
 
         if not settings:
@@ -57,13 +66,18 @@ class LoggingCog(commands.Cog):
 
         return bool(settings[category])
 
+    # =====================================================
+    # SEND LOG
+    # =====================================================
+
     async def send_log(
         self,
         guild,
-        title,
-        description,
-        color=discord.Color.blurple()
+        title: str,
+        description: str,
+        color=None
     ):
+
         if not guild:
             return
 
@@ -77,85 +91,82 @@ class LoggingCog(commands.Cog):
         if not channel_id:
             return
 
-        channel = guild.get_channel(channel_id)
+        channel = guild.get_channel(int(channel_id))
 
-        if not channel:
+        if channel is None:
+            try:
+                channel = await self.bot.fetch_channel(
+                    int(channel_id)
+                )
+            except (
+                discord.NotFound,
+                discord.Forbidden,
+                discord.HTTPException
+            ):
+                return
+
+        if not hasattr(channel, "send"):
             return
 
         embed = discord.Embed(
             title=title,
-            description=description,
-            color=color,
+            description=description[:4000],
+            color=color or discord.Color.blurple(),
             timestamp=discord.utils.utcnow()
         )
 
         embed.set_footer(
-            text=f"{guild.name} • KYŌKA Logs"
+            text=f"{guild.name} • Nayoa 2.0 Premium Logs"
         )
 
         try:
-            await channel.send(embed=embed)
+            await channel.send(
+                embed=embed,
+                allowed_mentions=discord.AllowedMentions.none()
+            )
         except (
             discord.Forbidden,
             discord.HTTPException
         ):
             pass
 
-    # =========================
+    # =====================================================
     # SET LOG CHANNEL
-    # =========================
+    # =====================================================
 
-    @commands.hybrid_command(
-        name="logging",
-        description="Set the server logging channel."
-    )
+    @commands.command(name="logging")
     @commands.has_guild_permissions(manage_guild=True)
+    @guild_only()
     async def logging(
         self,
         ctx,
         channel: discord.TextChannel = None
     ):
+
+        settings = await self.get_settings(ctx.guild.id)
+
         if channel is None:
-            settings = await self.get_settings(
-                ctx.guild.id
-            )
 
             channel_id = settings["log_channel_id"]
 
             if channel_id:
                 current = ctx.guild.get_channel(
-                    channel_id
+                    int(channel_id)
                 )
 
                 if current:
-                    await ctx.send(
-                        f"📋 Logging channel: {current.mention}"
+                    return await ctx.send(
+                        embed=info(
+                            "📋 Logging Channel",
+                            f"Current logging channel: {current.mention}"
+                        )
                     )
-                    return
 
-            await ctx.send(
-                "❌ No logging channel is configured."
+            return await ctx.send(
+                embed=error(
+                    "No logging channel is configured."
+                )
             )
-            return
-
-        await self.db.execute(
-            """
-            INSERT OR IGNORE INTO logging_settings
-            (
-                guild_id,
-                log_channel_id,
-                message_logs,
-                member_logs,
-                moderation_logs,
-                server_logs
-            )
-            VALUES (?, ?, 1, 1, 1, 1)
-            """,
-            (
-                ctx.guild.id,
-                channel.id
-            )
-        )
 
         await self.db.execute(
             """
@@ -163,105 +174,82 @@ class LoggingCog(commands.Cog):
             SET log_channel_id = ?
             WHERE guild_id = ?
             """,
-            (
-                channel.id,
-                ctx.guild.id
-            )
+            (channel.id, ctx.guild.id),
+            commit=True
         )
 
         await ctx.send(
-            f"✅ Logging channel set to {channel.mention}."
+            embed=success(
+                "Logging Channel Updated",
+                f"Logging channel set to {channel.mention}."
+            )
         )
 
-    # =========================
+    # =====================================================
     # SETTINGS
-    # =========================
+    # =====================================================
 
-    @commands.hybrid_command(
-        name="logsettings",
-        description="View logging settings."
-    )
+    @commands.command(name="logsettings")
     @commands.has_guild_permissions(manage_guild=True)
+    @guild_only()
     async def logsettings(self, ctx):
-        settings = await self.get_settings(
-            ctx.guild.id
-        )
+
+        settings = await self.get_settings(ctx.guild.id)
 
         channel = None
 
         if settings["log_channel_id"]:
             channel = ctx.guild.get_channel(
-                settings["log_channel_id"]
+                int(settings["log_channel_id"])
             )
 
         embed = discord.Embed(
-            title="📋 KYŌKA Logging Settings",
+            title="📋 Nayoa Logging Settings",
             color=discord.Color.blurple()
         )
 
         embed.add_field(
             name="Log Channel",
-            value=(
-                channel.mention
-                if channel
-                else "Not configured"
-            ),
+            value=channel.mention if channel else "Not configured",
             inline=False
         )
 
         embed.add_field(
             name="Messages",
-            value=(
-                "Enabled"
-                if settings["message_logs"]
-                else "Disabled"
-            )
+            value="Enabled" if settings["message_logs"] else "Disabled"
         )
 
         embed.add_field(
             name="Members",
-            value=(
-                "Enabled"
-                if settings["member_logs"]
-                else "Disabled"
-            )
+            value="Enabled" if settings["member_logs"] else "Disabled"
         )
 
         embed.add_field(
             name="Moderation",
-            value=(
-                "Enabled"
-                if settings["moderation_logs"]
-                else "Disabled"
-            )
+            value="Enabled" if settings["moderation_logs"] else "Disabled"
         )
 
         embed.add_field(
             name="Server",
-            value=(
-                "Enabled"
-                if settings["server_logs"]
-                else "Disabled"
-            )
+            value="Enabled" if settings["server_logs"] else "Disabled"
         )
 
         await ctx.send(embed=embed)
 
-    # =========================
+    # =====================================================
     # TOGGLE
-    # =========================
+    # =====================================================
 
-    @commands.hybrid_command(
-        name="logtoggle",
-        description="Enable or disable a logging category."
-    )
+    @commands.command(name="logtoggle")
     @commands.has_guild_permissions(manage_guild=True)
+    @guild_only()
     async def logtoggle(
         self,
         ctx,
         category: str,
         state: str
     ):
+
         categories = {
             "messages": "message_logs",
             "message": "message_logs",
@@ -276,23 +264,24 @@ class LoggingCog(commands.Cog):
         state = state.lower()
 
         if category not in categories:
-            await ctx.send(
-                "❌ Categories: "
-                "`messages`, `members`, "
-                "`moderation`, `server`."
+            return await ctx.send(
+                embed=error(
+                    "Invalid Category",
+                    "Use `messages`, `members`, `moderation` or `server`."
+                )
             )
-            return
 
         if state not in ("on", "off"):
-            await ctx.send(
-                "❌ State must be `on` or `off`."
+            return await ctx.send(
+                embed=error(
+                    "Invalid State",
+                    "State must be `on` or `off`."
+                )
             )
-            return
 
         column = categories[category]
         value = 1 if state == "on" else 0
 
-        # Make sure settings exist.
         await self.get_settings(ctx.guild.id)
 
         await self.db.execute(
@@ -301,27 +290,25 @@ class LoggingCog(commands.Cog):
             SET {column} = ?
             WHERE guild_id = ?
             """,
-            (
-                value,
-                ctx.guild.id
-            )
+            (value, ctx.guild.id),
+            commit=True
         )
 
         await ctx.send(
-            f"✅ **{category}** logging is now "
-            f"**{state}**."
+            embed=success(
+                "Logging Updated",
+                f"**{category}** logging is now **{state}**."
+            )
         )
 
-    # =========================
+    # =====================================================
     # MESSAGE DELETE
-    # =========================
+    # =====================================================
 
     @commands.Cog.listener()
     async def on_message_delete(self, message):
-        if not message.guild:
-            return
 
-        if message.author.bot:
+        if not message.guild or message.author.bot:
             return
 
         if not await self.is_enabled(
@@ -330,10 +317,7 @@ class LoggingCog(commands.Cog):
         ):
             return
 
-        content = (
-            message.content
-            or "*No text content*"
-        )
+        content = message.content or "*No text content*"
 
         if len(content) > 1500:
             content = content[:1500] + "..."
@@ -349,20 +333,14 @@ class LoggingCog(commands.Cog):
             discord.Color.red()
         )
 
-    # =========================
+    # =====================================================
     # MESSAGE EDIT
-    # =========================
+    # =====================================================
 
     @commands.Cog.listener()
-    async def on_message_edit(
-        self,
-        before,
-        after
-    ):
-        if not before.guild:
-            return
+    async def on_message_edit(self, before, after):
 
-        if before.author.bot:
+        if not before.guild or before.author.bot:
             return
 
         if before.content == after.content:
@@ -395,12 +373,13 @@ class LoggingCog(commands.Cog):
             discord.Color.orange()
         )
 
-    # =========================
+    # =====================================================
     # MEMBER JOIN
-    # =========================
+    # =====================================================
 
     @commands.Cog.listener()
     async def on_member_join(self, member):
+
         if not await self.is_enabled(
             member.guild.id,
             "member_logs"
@@ -420,12 +399,13 @@ class LoggingCog(commands.Cog):
             discord.Color.green()
         )
 
-    # =========================
+    # =====================================================
     # MEMBER LEAVE
-    # =========================
+    # =====================================================
 
     @commands.Cog.listener()
     async def on_member_remove(self, member):
+
         if not await self.is_enabled(
             member.guild.id,
             "member_logs"
@@ -449,16 +429,13 @@ class LoggingCog(commands.Cog):
             discord.Color.red()
         )
 
-    # =========================
+    # =====================================================
     # BAN
-    # =========================
+    # =====================================================
 
     @commands.Cog.listener()
-    async def on_member_ban(
-        self,
-        guild,
-        user
-    ):
+    async def on_member_ban(self, guild, user):
+
         if not await self.is_enabled(
             guild.id,
             "moderation_logs"
@@ -468,23 +445,17 @@ class LoggingCog(commands.Cog):
         await self.send_log(
             guild,
             "🔨 Member Banned",
-            (
-                f"**User:** `{user}`\n"
-                f"**ID:** `{user.id}`"
-            ),
+            f"**User:** `{user}`\n**ID:** `{user.id}`",
             discord.Color.dark_red()
         )
 
-    # =========================
+    # =====================================================
     # UNBAN
-    # =========================
+    # =====================================================
 
     @commands.Cog.listener()
-    async def on_member_unban(
-        self,
-        guild,
-        user
-    ):
+    async def on_member_unban(self, guild, user):
+
         if not await self.is_enabled(
             guild.id,
             "moderation_logs"
@@ -494,19 +465,17 @@ class LoggingCog(commands.Cog):
         await self.send_log(
             guild,
             "🔓 Member Unbanned",
-            (
-                f"**User:** `{user}`\n"
-                f"**ID:** `{user.id}`"
-            ),
+            f"**User:** `{user}`\n**ID:** `{user.id}`",
             discord.Color.green()
         )
 
-    # =========================
+    # =====================================================
     # ROLE CREATE
-    # =========================
+    # =====================================================
 
     @commands.Cog.listener()
     async def on_guild_role_create(self, role):
+
         if not await self.is_enabled(
             role.guild.id,
             "server_logs"
@@ -524,12 +493,13 @@ class LoggingCog(commands.Cog):
             discord.Color.green()
         )
 
-    # =========================
+    # =====================================================
     # ROLE DELETE
-    # =========================
+    # =====================================================
 
     @commands.Cog.listener()
     async def on_guild_role_delete(self, role):
+
         if not await self.is_enabled(
             role.guild.id,
             "server_logs"
@@ -539,19 +509,17 @@ class LoggingCog(commands.Cog):
         await self.send_log(
             role.guild,
             "🗑️ Role Deleted",
-            (
-                f"**Role:** `{role.name}`\n"
-                f"**ID:** `{role.id}`"
-            ),
+            f"**Role:** `{role.name}`\n**ID:** `{role.id}`",
             discord.Color.red()
         )
 
-    # =========================
+    # =====================================================
     # CHANNEL CREATE
-    # =========================
+    # =====================================================
 
     @commands.Cog.listener()
     async def on_guild_channel_create(self, channel):
+
         if not await self.is_enabled(
             channel.guild.id,
             "server_logs"
@@ -575,12 +543,13 @@ class LoggingCog(commands.Cog):
             discord.Color.green()
         )
 
-    # =========================
+    # =====================================================
     # CHANNEL DELETE
-    # =========================
+    # =====================================================
 
     @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel):
+
         if not await self.is_enabled(
             channel.guild.id,
             "server_logs"
@@ -590,23 +559,17 @@ class LoggingCog(commands.Cog):
         await self.send_log(
             channel.guild,
             "🗑️ Channel Deleted",
-            (
-                f"**Name:** `{channel.name}`\n"
-                f"**ID:** `{channel.id}`"
-            ),
+            f"**Name:** `{channel.name}`\n**ID:** `{channel.id}`",
             discord.Color.red()
         )
 
-    # =========================
+    # =====================================================
     # SERVER UPDATE
-    # =========================
+    # =====================================================
 
     @commands.Cog.listener()
-    async def on_guild_update(
-        self,
-        before,
-        after
-    ):
+    async def on_guild_update(self, before, after):
+
         if not await self.is_enabled(
             after.id,
             "server_logs"
@@ -621,14 +584,11 @@ class LoggingCog(commands.Cog):
             )
 
         if before.afk_channel != after.afk_channel:
-            changes.append(
-                "**AFK channel changed.**"
-            )
+            changes.append("**AFK channel changed.**")
 
         if before.afk_timeout != after.afk_timeout:
             changes.append(
-                f"**AFK timeout:** "
-                f"`{before.afk_timeout}` → "
+                f"**AFK timeout:** `{before.afk_timeout}` → "
                 f"`{after.afk_timeout}`"
             )
 
@@ -642,16 +602,13 @@ class LoggingCog(commands.Cog):
             discord.Color.orange()
         )
 
-    # =========================
+    # =====================================================
     # MEMBER ROLE UPDATE
-    # =========================
+    # =====================================================
 
     @commands.Cog.listener()
-    async def on_member_update(
-        self,
-        before,
-        after
-    ):
+    async def on_member_update(self, before, after):
+
         if not await self.is_enabled(
             after.guild.id,
             "member_logs"
@@ -659,14 +616,12 @@ class LoggingCog(commands.Cog):
             return
 
         added = [
-            role
-            for role in after.roles
+            role for role in after.roles
             if role not in before.roles
         ]
 
         removed = [
-            role
-            for role in before.roles
+            role for role in before.roles
             if role not in after.roles
         ]
 
@@ -687,7 +642,7 @@ class LoggingCog(commands.Cog):
                 "🎭 Role Removed",
                 (
                     f"**Member:** {after.mention}\n"
-                    f"**Role:** {role.name}"
+                    f"**Role:** `{role.name}`"
                 ),
                 discord.Color.orange()
             )
