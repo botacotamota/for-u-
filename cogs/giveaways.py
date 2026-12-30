@@ -1,3 +1,4 @@
+
 import random
 import re
 from datetime import datetime, timezone
@@ -15,44 +16,128 @@ from utils.embeds import success, error, info
 # =========================================================
 
 class GiveawayView(discord.ui.View):
-    def __init__(self, cog, message_id: int):
+
+    def __init__(self, cog):
         super().__init__(timeout=None)
         self.cog = cog
-        self.message_id = message_id
 
     @discord.ui.button(
-        label="🎉 Enter",
+        label="Enter Giveaway",
+        emoji="🎉",
         style=discord.ButtonStyle.success,
-        custom_id="kyoka_giveaway_enter",
+        custom_id="kyoka_giveaway_enter"
     )
     async def enter(
         self,
         interaction: discord.Interaction,
-        button: discord.ui.Button,
+        button: discord.ui.Button
     ):
-        await self.cog.enter_giveaway(
-            interaction,
-            self.message_id,
+        if interaction.guild is None:
+            return await interaction.response.send_message(
+                "This button only works inside a server.",
+                ephemeral=True
+            )
+
+        message_id = interaction.message.id
+        giveaway = await self.cog.get_giveaway(message_id)
+
+        if not giveaway or giveaway["ended"]:
+            return await interaction.response.send_message(
+                "This giveaway has ended or doesn't exist.",
+                ephemeral=True
+            )
+
+        if interaction.user.bot:
+            return await interaction.response.send_message(
+                "Bots cannot enter giveaways.",
+                ephemeral=True
+            )
+
+        existing = await db.fetchone(
+            """
+            SELECT user_id
+            FROM giveaway_entries
+            WHERE message_id = ? AND user_id = ?
+            """,
+            (message_id, interaction.user.id)
+        )
+
+        if existing:
+            return await interaction.response.send_message(
+                "You have already entered this giveaway!",
+                ephemeral=True
+            )
+
+        await db.execute(
+            """
+            INSERT INTO giveaway_entries (message_id, user_id)
+            VALUES (?, ?)
+            """,
+            (message_id, interaction.user.id),
+            commit=True
+        )
+
+        await self.cog.update_giveaway_message(message_id)
+
+        await interaction.response.send_message(
+            "🎉 You successfully entered the giveaway!",
+            ephemeral=True
         )
 
     @discord.ui.button(
-        label="🚪 Leave",
+        label="Leave Giveaway",
+        emoji="🚪",
         style=discord.ButtonStyle.danger,
-        custom_id="kyoka_giveaway_leave",
+        custom_id="kyoka_giveaway_leave"
     )
     async def leave(
         self,
         interaction: discord.Interaction,
-        button: discord.ui.Button,
+        button: discord.ui.Button
     ):
-        await self.cog.leave_giveaway(
-            interaction,
-            self.message_id,
+        message_id = interaction.message.id
+        giveaway = await self.cog.get_giveaway(message_id)
+
+        if not giveaway or giveaway["ended"]:
+            return await interaction.response.send_message(
+                "This giveaway has ended or doesn't exist.",
+                ephemeral=True
+            )
+
+        existing = await db.fetchone(
+            """
+            SELECT user_id
+            FROM giveaway_entries
+            WHERE message_id = ? AND user_id = ?
+            """,
+            (message_id, interaction.user.id)
+        )
+
+        if not existing:
+            return await interaction.response.send_message(
+                "You haven't entered this giveaway.",
+                ephemeral=True
+            )
+
+        await db.execute(
+            """
+            DELETE FROM giveaway_entries
+            WHERE message_id = ? AND user_id = ?
+            """,
+            (message_id, interaction.user.id),
+            commit=True
+        )
+
+        await self.cog.update_giveaway_message(message_id)
+
+        await interaction.response.send_message(
+            "You have left the giveaway.",
+            ephemeral=True
         )
 
 
 # =========================================================
-# GIVEAWAYS
+# GIVEAWAYS COG
 # =========================================================
 
 class Giveaways(commands.Cog):
@@ -61,11 +146,14 @@ class Giveaways(commands.Cog):
         self.bot = bot
         self.giveaway_loop.start()
 
+    async def cog_load(self):
+        self.bot.add_view(GiveawayView(self))
+
     def cog_unload(self):
         self.giveaway_loop.cancel()
 
     # =====================================================
-    # DATABASE
+    # DATABASE HELPERS
     # =====================================================
 
     async def get_giveaway(self, message_id: int):
@@ -75,7 +163,7 @@ class Giveaways(commands.Cog):
             FROM giveaways
             WHERE message_id = ?
             """,
-            (message_id,),
+            (message_id,)
         )
 
     async def get_entries(self, message_id: int):
@@ -85,506 +173,447 @@ class Giveaways(commands.Cog):
             FROM giveaway_entries
             WHERE message_id = ?
             """,
-            (message_id,),
+            (message_id,)
         )
 
-        return [int(row["user_id"]) for row in rows]
+        return [row["user_id"] for row in rows]
 
     # =====================================================
-    # DURATION
+    # DURATION PARSER
     # =====================================================
 
     def parse_duration(self, duration: str):
 
-        pattern = re.fullmatch(
-            r"(\d+)\s*(s|m|h|d|w)",
-            duration.lower().strip(),
+        match = re.fullmatch(
+            r"(\d+)(s|m|h|d|w)",
+            duration.lower()
         )
 
-        if not pattern:
+        if not match:
             return None
 
-        amount = int(pattern.group(1))
-        unit = pattern.group(2)
+        amount = int(match.group(1))
+        unit = match.group(2)
 
         multipliers = {
             "s": 1,
             "m": 60,
             "h": 3600,
             "d": 86400,
-            "w": 604800,
+            "w": 604800
         }
 
         seconds = amount * multipliers[unit]
 
-        if seconds < 10:
-            return None
-
-        if seconds > 60 * 60 * 24 * 30:
+        if seconds < 10 or seconds > 2592000:
             return None
 
         return seconds
 
     # =====================================================
-    # EMBED
+    # GIVEAWAY EMBED
     # =====================================================
 
-    def giveaway_embed(self, giveaway, entries: int = 0):
+    async def giveaway_embed(self, giveaway):
 
-        end_time = int(float(giveaway["end_time"]))
+        entries = await self.get_entries(
+            giveaway["message_id"]
+        )
+
+        end_time = int(giveaway["end_time"])
 
         embed = discord.Embed(
-            title="🎉 GIVEAWAY",
+            title="🎉 NAYOA GIVEAWAY",
             description=(
-                f"## 🎁 {giveaway['prize']}\n\n"
-                f"{giveaway['description'] or ''}\n\n"
-                f"👑 **Host:** <@{giveaway['host_id']}>\n"
-                f"🏆 **Winners:** `{giveaway['winners']}`\n"
-                f"👥 **Entries:** `{entries}`\n"
-                f"⏰ **Ends:** <t:{end_time}:R>\n\n"
-                "Click **🎉 Enter** to participate!"
+                f"**Prize:** {giveaway['prize']}\n\n"
+                f"{giveaway['description'] or 'Good luck everyone!'}"
             ),
-            color=discord.Color.blurple(),
-            timestamp=datetime.now(timezone.utc),
+            color=discord.Color.gold(),
+            timestamp=datetime.now(timezone.utc)
         )
+
+        embed.add_field(
+            name="Hosted By",
+            value=f"<@{giveaway['host_id']}>",
+            inline=True
+        )
+
+        embed.add_field(
+            name="Winners",
+            value=str(giveaway["winners"]),
+            inline=True
+        )
+
+        embed.add_field(
+            name="Entries",
+            value=str(len(entries)),
+            inline=True
+        )
+
+        if giveaway["ended"]:
+            embed.add_field(
+                name="Status",
+                value="Ended",
+                inline=False
+            )
+        else:
+            embed.add_field(
+                name="Ends",
+                value=f"<t:{end_time}:R>",
+                inline=False
+            )
 
         if giveaway["image_url"]:
             embed.set_image(url=giveaway["image_url"])
 
         embed.set_footer(
-            text=f"KYŌKA • Giveaway #{giveaway['message_id']}"
+            text="Nayoa 2.0 Premium • Good luck!"
         )
 
         return embed
 
     # =====================================================
+    # UPDATE GIVEAWAY MESSAGE
+    # =====================================================
+
+    async def update_giveaway_message(self, message_id: int):
+
+        giveaway = await self.get_giveaway(message_id)
+
+        if not giveaway:
+            return
+
+        channel = self.bot.get_channel(giveaway["channel_id"])
+
+        if channel is None:
+            try:
+                channel = await self.bot.fetch_channel(
+                    giveaway["channel_id"]
+                )
+            except (discord.NotFound, discord.Forbidden):
+                return
+
+        try:
+            message = await channel.fetch_message(message_id)
+
+            view = None
+
+            if not giveaway["ended"]:
+                view = GiveawayView(self)
+
+            await message.edit(
+                embed=await self.giveaway_embed(giveaway),
+                view=view
+            )
+
+        except (discord.NotFound, discord.Forbidden):
+            pass
+
+    # =====================================================
+    # FINISH GIVEAWAY
+    # =====================================================
+
+    async def finish_giveaway(self, message_id: int):
+
+        giveaway = await self.get_giveaway(message_id)
+
+        if not giveaway or giveaway["ended"]:
+            return
+
+        await db.execute(
+            """
+            UPDATE giveaways
+            SET ended = 1
+            WHERE message_id = ?
+            """,
+            (message_id,),
+            commit=True
+        )
+
+        entries = await self.get_entries(message_id)
+
+        winners = random.sample(
+            entries,
+            min(len(entries), giveaway["winners"])
+        ) if entries else []
+
+        await self.update_giveaway_message(message_id)
+
+        channel = self.bot.get_channel(giveaway["channel_id"])
+
+        if channel is None:
+            try:
+                channel = await self.bot.fetch_channel(
+                    giveaway["channel_id"]
+                )
+            except (discord.NotFound, discord.Forbidden):
+                return
+
+        if winners:
+            winner_text = ", ".join(
+                f"<@{user_id}>" for user_id in winners
+            )
+
+            embed = success(
+                "🎉 Giveaway Finished!",
+                f"**Prize:** {giveaway['prize']}\n"
+                f"**Winner(s):** {winner_text}"
+            )
+
+        else:
+            embed = info(
+                "Giveaway Finished",
+                f"**Prize:** {giveaway['prize']}\n"
+                "Nobody entered this giveaway."
+            )
+
+        try:
+            await channel.send(embed=embed)
+        except discord.Forbidden:
+            pass
+
+    # =====================================================
+    # AUTOMATIC GIVEAWAY ENDING
+    # =====================================================
+
+    @tasks.loop(seconds=20)
+    async def giveaway_loop(self):
+
+        now = int(datetime.now(timezone.utc).timestamp())
+
+        giveaways = await db.fetchall(
+            """
+            SELECT message_id
+            FROM giveaways
+            WHERE ended = 0 AND end_time <= ?
+            """,
+            (now,)
+        )
+
+        for giveaway in giveaways:
+            try:
+                await self.finish_giveaway(
+                    giveaway["message_id"]
+                )
+            except Exception as exc:
+                print(
+                    f"[Nayoa Giveaway Error] {exc}"
+                )
+
+    @giveaway_loop.before_loop
+    async def before_giveaway_loop(self):
+        await self.bot.wait_until_ready()
+
+    # =====================================================
     # GIVEAWAY GROUP
     # =====================================================
 
-    @commands.hybrid_group(
+    @commands.group(
         name="giveaway",
-        description="Manage giveaways.",
+        invoke_without_command=True
     )
     @commands.has_permissions(manage_guild=True)
     @guild_only()
     async def giveaway(self, ctx):
 
-        if ctx.invoked_subcommand is None:
-            await ctx.send(
-                embed=info(
-                    "🎉 Giveaway",
-                    (
-                        "`k!giveaway start`\n"
-                        "`k!giveaway end`\n"
-                        "`k!giveaway reroll`\n"
-                        "`k!giveaway cancel`\n"
-                        "`k!giveaway list`"
-                    ),
-                )
-            )
+        embed = info(
+            "Giveaway Commands",
+            """
+**Start**
+`$giveaway start 10m 1 Nitro`
+
+**End**
+`$giveaway end MESSAGE_ID`
+
+**Cancel**
+`$giveaway cancel MESSAGE_ID`
+
+**Reroll**
+`$giveaway reroll MESSAGE_ID`
+
+**List**
+`$giveaway list`
+
+**Select Winner**
+`$swinner MESSAGE_ID @Member`
+"""
+        )
+
+        await ctx.send(embed=embed)
 
     # =====================================================
-    # START
+    # START GIVEAWAY
     # =====================================================
 
-    @giveaway.command(
-        name="start",
-        description="Start a giveaway.",
-    )
+    @giveaway.command(name="start")
     async def giveaway_start(
         self,
         ctx,
         duration: str,
         winners: int,
         *,
-        prize: str,
+        prize: str
     ):
 
         seconds = self.parse_duration(duration)
 
         if seconds is None:
-            await ctx.send(
+            return await ctx.send(
                 embed=error(
-                    "Invalid duration.\n\n"
-                    "Examples: `10m`, `2h`, `1d`, `1w`\n"
-                    "Maximum: `30d`"
+                    "Invalid Duration",
+                    "Use `10s`, `5m`, `2h`, `1d` or `1w`.\n"
+                    "Minimum: 10 seconds. Maximum: 30 days."
                 )
             )
-            return
 
-        if winners < 1 or winners > 100:
-            await ctx.send(
+        if winners < 1 or winners > 20:
+            return await ctx.send(
                 embed=error(
-                    "Winners must be between **1 and 100**."
+                    "Invalid Winners",
+                    "Winner count must be between 1 and 20."
                 )
             )
-            return
 
-        if len(prize) > 256:
-            await ctx.send(
-                embed=error(
-                    "Prize name must be 256 characters or less."
-                )
-            )
-            return
-
-        end_time = (
+        end_time = int(
             datetime.now(timezone.utc).timestamp()
-            + seconds
-        )
+        ) + seconds
 
-        # message_id is the PRIMARY KEY in the actual database.
-        # We temporarily use a unique negative ID until Discord
-        # creates the giveaway message.
-        temp_id = -int(
-            datetime.now(timezone.utc).timestamp() * 1000000
-        )
+        giveaway_data = {
+            "message_id": 0,
+            "prize": prize,
+            "description": "Good luck everyone!",
+            "image_url": None,
+            "host_id": ctx.author.id,
+            "winners": winners,
+            "end_time": end_time,
+            "ended": 0
+        }
 
-        await db.execute(
-            """
-            INSERT INTO giveaways
-            (
-                message_id,
-                guild_id,
-                channel_id,
-                host_id,
-                prize,
-                winners,
-                end_time,
-                ended,
-                created_at,
-                description,
-                image_url
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
-            """,
-            (
-                temp_id,
-                ctx.guild.id,
-                ctx.channel.id,
-                ctx.author.id,
-                prize,
-                winners,
-                end_time,
-                datetime.now(timezone.utc).isoformat(),
-                "",
-                "",
-            ),
-        )
-
-        giveaway = await self.get_giveaway(temp_id)
-
-        if not giveaway:
-            await ctx.send(
-                embed=error(
-                    "Failed to create the giveaway."
-                )
-            )
-            return
-
-        view = GiveawayView(
-            self,
-            temp_id,
+        embed = await self.giveaway_embed(
+            giveaway_data
         )
 
         message = await ctx.send(
-            embed=self.giveaway_embed(
-                giveaway,
-                0,
-            ),
-            view=view,
+            embed=embed,
+            view=GiveawayView(self)
         )
-
-        # Replace temporary ID with the actual Discord message ID.
-        await db.execute(
-            """
-            UPDATE giveaways
-            SET message_id = ?
-            WHERE message_id = ?
-            """,
-            (
-                message.id,
-                temp_id,
-            ),
-        )
-
-        # Update the persistent view to use the real message ID.
-        view.message_id = message.id
-
-        giveaway = await self.get_giveaway(message.id)
-
-        await message.edit(
-            embed=self.giveaway_embed(
-                giveaway,
-                0,
-            ),
-            view=view,
-        )
-
-    # =====================================================
-    # ENTER
-    # =====================================================
-
-    async def enter_giveaway(
-        self,
-        interaction: discord.Interaction,
-        message_id: int,
-    ):
-
-        giveaway = await self.get_giveaway(message_id)
-
-        if not giveaway:
-            await interaction.response.send_message(
-                "❌ Giveaway not found.",
-                ephemeral=True,
-            )
-            return
-
-        if giveaway["ended"]:
-            await interaction.response.send_message(
-                "❌ This giveaway has already ended.",
-                ephemeral=True,
-            )
-            return
-
-        now = datetime.now(timezone.utc).timestamp()
-
-        if now >= float(giveaway["end_time"]):
-            await interaction.response.send_message(
-                "❌ This giveaway has ended.",
-                ephemeral=True,
-            )
-            return
-
-        existing = await db.fetchone(
-            """
-            SELECT *
-            FROM giveaway_entries
-            WHERE message_id = ?
-            AND user_id = ?
-            """,
-            (
-                message_id,
-                interaction.user.id,
-            ),
-        )
-
-        if existing:
-            await interaction.response.send_message(
-                "⚠️ You are already entered!",
-                ephemeral=True,
-            )
-            return
-
-        await db.execute(
-            """
-            INSERT INTO giveaway_entries
-            (
-                message_id,
-                user_id
-            )
-            VALUES (?, ?)
-            """,
-            (
-                message_id,
-                interaction.user.id,
-            ),
-        )
-
-        entries = await self.get_entries(message_id)
-
-        await interaction.response.send_message(
-            "🎉 You entered the giveaway!",
-            ephemeral=True,
-        )
-
-        await self.update_giveaway_message(
-            message_id,
-            len(entries),
-        )
-
-    # =====================================================
-    # LEAVE
-    # =====================================================
-
-    async def leave_giveaway(
-        self,
-        interaction: discord.Interaction,
-        message_id: int,
-    ):
-
-        giveaway = await self.get_giveaway(message_id)
-
-        if not giveaway:
-            await interaction.response.send_message(
-                "❌ Giveaway not found.",
-                ephemeral=True,
-            )
-            return
-
-        deleted = await db.execute(
-            """
-            DELETE FROM giveaway_entries
-            WHERE message_id = ?
-            AND user_id = ?
-            """,
-            (
-                message_id,
-                interaction.user.id,
-            ),
-        )
-
-        if deleted.rowcount == 0:
-            await interaction.response.send_message(
-                "⚠️ You are not entered in this giveaway.",
-                ephemeral=True,
-            )
-            return
-
-        entries = await self.get_entries(message_id)
-
-        await interaction.response.send_message(
-            "🚪 You left the giveaway.",
-            ephemeral=True,
-        )
-
-        await self.update_giveaway_message(
-            message_id,
-            len(entries),
-        )
-
-    # =====================================================
-    # UPDATE MESSAGE
-    # =====================================================
-
-    async def update_giveaway_message(
-        self,
-        message_id: int,
-        entries: int,
-    ):
-
-        giveaway = await self.get_giveaway(message_id)
-
-        if not giveaway:
-            return
-
-        guild = self.bot.get_guild(
-            int(giveaway["guild_id"])
-        )
-
-        if not guild:
-            return
-
-        channel = guild.get_channel(
-            int(giveaway["channel_id"])
-        )
-
-        if not channel:
-            return
 
         try:
-            message = await channel.fetch_message(
-                int(giveaway["message_id"])
+            await db.execute(
+                """
+                INSERT INTO giveaways (
+                    message_id,
+                    guild_id,
+                    channel_id,
+                    host_id,
+                    prize,
+                    winners,
+                    end_time,
+                    ended,
+                    created_at,
+                    description,
+                    image_url
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                """,
+                (
+                    message.id,
+                    ctx.guild.id,
+                    ctx.channel.id,
+                    ctx.author.id,
+                    prize,
+                    winners,
+                    end_time,
+                    int(datetime.now(timezone.utc).timestamp()),
+                    "Good luck everyone!",
+                    None
+                ),
+                commit=True
             )
 
-            if giveaway["ended"]:
-                await message.edit(
-                    embed=self.giveaway_embed(
-                        giveaway,
-                        entries,
-                    ),
-                    view=None,
-                )
-            else:
-                await message.edit(
-                    embed=self.giveaway_embed(
-                        giveaway,
-                        entries,
-                    )
-                )
+        except Exception:
+            try:
+                await message.delete()
+            except discord.HTTPException:
+                pass
 
-        except discord.HTTPException:
-            pass
+            raise
+
+        await self.update_giveaway_message(message.id)
+
+        await ctx.send(
+            embed=success(
+                "Giveaway Created",
+                f"Giveaway for **{prize}** has started!"
+            )
+        )
 
     # =====================================================
-    # END
+    # END GIVEAWAY
     # =====================================================
 
-    @giveaway.command(
-        name="end",
-        description="End a giveaway immediately.",
-    )
+    @giveaway.command(name="end")
     async def giveaway_end(
         self,
         ctx,
-        message_id: int,
+        message_id: int
     ):
 
         giveaway = await self.get_giveaway(message_id)
 
-        if not giveaway:
-            await ctx.send(
+        if not giveaway or giveaway["guild_id"] != ctx.guild.id:
+            return await ctx.send(
                 embed=error(
-                    "Giveaway not found."
+                    "Not Found",
+                    "Giveaway not found in this server."
                 )
             )
-            return
-
-        if giveaway["guild_id"] != ctx.guild.id:
-            await ctx.send(
-                embed=error(
-                    "That giveaway belongs to another server."
-                )
-            )
-            return
 
         if giveaway["ended"]:
-            await ctx.send(
+            return await ctx.send(
                 embed=error(
+                    "Already Ended",
                     "This giveaway has already ended."
                 )
             )
-            return
 
         await self.finish_giveaway(message_id)
 
         await ctx.send(
             embed=success(
-                f"🏁 Giveaway **#{message_id}** ended."
+                "Giveaway Ended",
+                "The giveaway has been ended."
             )
         )
 
     # =====================================================
-    # CANCEL
+    # CANCEL GIVEAWAY
     # =====================================================
 
-    @giveaway.command(
-        name="cancel",
-        description="Cancel a giveaway.",
-    )
+    @giveaway.command(name="cancel")
     async def giveaway_cancel(
         self,
         ctx,
-        message_id: int,
+        message_id: int
     ):
 
         giveaway = await self.get_giveaway(message_id)
 
-        if not giveaway:
-            await ctx.send(
+        if not giveaway or giveaway["guild_id"] != ctx.guild.id:
+            return await ctx.send(
                 embed=error(
-                    "Giveaway not found."
+                    "Not Found",
+                    "Giveaway not found in this server."
                 )
             )
-            return
 
-        if giveaway["guild_id"] != ctx.guild.id:
-            await ctx.send(
+        if giveaway["ended"]:
+            return await ctx.send(
                 embed=error(
-                    "That giveaway belongs to another server."
+                    "Already Ended",
+                    "This giveaway has already ended."
                 )
             )
-            return
 
         await db.execute(
             """
@@ -593,6 +622,7 @@ class Giveaways(commands.Cog):
             WHERE message_id = ?
             """,
             (message_id,),
+            commit=True
         )
 
         await db.execute(
@@ -601,282 +631,141 @@ class Giveaways(commands.Cog):
             WHERE message_id = ?
             """,
             (message_id,),
+            commit=True
         )
 
-        await self.update_giveaway_message(
-            message_id,
-            0,
-        )
+        await self.update_giveaway_message(message_id)
 
         await ctx.send(
             embed=success(
-                f"🛑 Giveaway **#{message_id}** cancelled."
+                "Giveaway Cancelled",
+                "The giveaway has been cancelled."
             )
         )
 
     # =====================================================
-    # REROLL
+    # REROLL GIVEAWAY
     # =====================================================
 
-    @giveaway.command(
-        name="reroll",
-        description="Reroll giveaway winners.",
-    )
+    @giveaway.command(name="reroll")
     async def giveaway_reroll(
         self,
         ctx,
-        message_id: int,
+        message_id: int
     ):
 
         giveaway = await self.get_giveaway(message_id)
 
-        if not giveaway:
-            await ctx.send(
+        if not giveaway or giveaway["guild_id"] != ctx.guild.id:
+            return await ctx.send(
                 embed=error(
-                    "Giveaway not found."
+                    "Not Found",
+                    "Giveaway not found in this server."
                 )
             )
-            return
 
         if not giveaway["ended"]:
-            await ctx.send(
+            return await ctx.send(
                 embed=error(
-                    "The giveaway has not ended yet."
+                    "Still Running",
+                    "End the giveaway before rerolling."
                 )
             )
-            return
 
         entries = await self.get_entries(message_id)
 
         if not entries:
-            await ctx.send(
+            return await ctx.send(
                 embed=error(
-                    "There are no eligible entries."
+                    "No Entries",
+                    "Nobody entered this giveaway."
                 )
             )
-            return
-
-        winners_count = min(
-            int(giveaway["winners"]),
-            len(entries),
-        )
 
         winners = random.sample(
             entries,
-            winners_count,
+            min(len(entries), giveaway["winners"])
         )
 
-        mentions = " ".join(
-            f"<@{user_id}>"
-            for user_id in winners
+        winner_text = ", ".join(
+            f"<@{user_id}>" for user_id in winners
         )
 
         await ctx.send(
             embed=success(
-                f"🎉 **Rerolled winners!**\n\n"
-                f"🎁 Prize: **{giveaway['prize']}**\n"
-                f"🏆 Winners: {mentions}"
+                "🎉 Giveaway Rerolled!",
+                f"**Prize:** {giveaway['prize']}\n"
+                f"**New Winner(s):** {winner_text}"
             )
         )
 
     # =====================================================
-    # LIST
+    # LIST GIVEAWAYS
     # =====================================================
 
-    @giveaway.command(
-        name="list",
-        description="List giveaways in this server.",
-    )
+    @giveaway.command(name="list")
     async def giveaway_list(self, ctx):
 
-        rows = await db.fetchall(
+        giveaways = await db.fetchall(
             """
             SELECT *
             FROM giveaways
             WHERE guild_id = ?
-            ORDER BY message_id DESC
+            ORDER BY created_at DESC
             LIMIT 20
             """,
-            (ctx.guild.id,),
+            (ctx.guild.id,)
         )
 
-        if not rows:
-            await ctx.send(
+        if not giveaways:
+            return await ctx.send(
                 embed=info(
-                    "🎉 Giveaways",
-                    "No giveaways found.",
+                    "Giveaways",
+                    "No giveaways found in this server."
                 )
             )
-            return
 
         lines = []
 
-        for row in rows:
-
+        for item in giveaways:
             status = (
-                "🟢 Active"
-                if not row["ended"]
-                else "🔴 Ended"
+                "Ended" if item["ended"] else "Running"
             )
 
             lines.append(
-                f"`#{row['message_id']}` • "
-                f"**{row['prize']}** • "
-                f"{status}"
+                f"**{item['prize']}**\n"
+                f"Message ID: `{item['message_id']}`\n"
+                f"Status: `{status}`"
             )
 
-        await ctx.send(
-            embed=info(
-                "🎉 Server Giveaways",
-                "\n".join(lines),
-            )
+        embed = info(
+            "Recent Giveaways",
+            "\n\n".join(lines)
         )
 
+        await ctx.send(embed=embed)
+
     # =====================================================
-    # FINISH
+    # MANUAL WINNER SELECTION
     # =====================================================
 
-    async def finish_giveaway(
+    @commands.command(name="swinner")
+    @commands.has_permissions(manage_guild=True)
+    @guild_only()
+    async def select_winner(
         self,
+        ctx,
         message_id: int,
+        member: discord.Member
     ):
 
         giveaway = await self.get_giveaway(message_id)
 
-        if not giveaway:
-            return
-
-        if giveaway["ended"]:
-            return
-
-        entries = await self.get_entries(message_id)
-
-        await db.execute(
-            """
-            UPDATE giveaways
-            SET ended = 1
-            WHERE message_id = ?
-            """,
-            (message_id,),
-        )
-
-        guild = self.bot.get_guild(
-            int(giveaway["guild_id"])
-        )
-
-        if not guild:
-            return
-
-        channel = guild.get_channel(
-            int(giveaway["channel_id"])
-        )
-
-        if not channel:
-            return
-
-        if not entries:
-
-            await self.update_giveaway_message(
-                message_id,
-                0,
-            )
-
-            try:
-                await channel.send(
-                    f"🎉 Giveaway **#{message_id}** ended, "
-                    "but there were no eligible entries."
+        if not giveaway or giveaway["guild_id"] != ctx.guild.id:
+            return await ctx.send(
+                embed=error(
+                    "Giveaway Not Found",
+                    "That giveaway doesn't exist in this server."
                 )
-            except discord.HTTPException:
-                pass
-
-            return
-
-        winners_count = min(
-            int(giveaway["winners"]),
-            len(entries),
-        )
-
-        winners = random.sample(
-            entries,
-            winners_count,
-        )
-
-        mentions = " ".join(
-            f"<@{user_id}>"
-            for user_id in winners
-        )
-
-        await self.update_giveaway_message(
-            message_id,
-            len(entries),
-        )
-
-        try:
-            await channel.send(
-                f"🎉 **GIVEAWAY ENDED!**\n\n"
-                f"🎁 Prize: **{giveaway['prize']}**\n"
-                f"🏆 Winner(s): {mentions}"
-            )
-        except discord.HTTPException:
-            pass
-
-    # =====================================================
-    # BACKGROUND LOOP
-    # =====================================================
-
-    @tasks.loop(seconds=5)
-    async def giveaway_loop(self):
-
-        try:
-
-            now = datetime.now(
-                timezone.utc
-            ).timestamp()
-
-            rows = await db.fetchall(
-                """
-                SELECT message_id
-                FROM giveaways
-                WHERE ended = 0
-                AND end_time <= ?
-                """,
-                (now,),
             )
 
-            for row in rows:
-
-                try:
-
-                    await self.finish_giveaway(
-                        int(row["message_id"])
-                    )
-
-                except Exception as exc:
-
-                    print(
-                        f"[KYŌKA] Giveaway "
-                        f"#{row['message_id']} "
-                        f"failed: "
-                        f"{type(exc).__name__}: {exc}"
-                    )
-
-        except Exception as exc:
-
-            print(
-                f"[KYŌKA] Giveaway loop error: "
-                f"{type(exc).__name__}: {exc}"
-            )
-
-    @giveaway_loop.before_loop
-    async def before_giveaway_loop(self):
-        await self.bot.wait_until_ready()
-
-
-# =========================================================
-# SETUP
-# =========================================================
-
-async def setup(bot):
-    await bot.add_cog(
-        Giveaways(bot)
-    )
