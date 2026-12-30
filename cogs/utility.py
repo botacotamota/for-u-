@@ -1,3 +1,4 @@
+
 import ast
 import operator
 import discord
@@ -10,7 +11,7 @@ class UtilityCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    # ---------------- CALCULATOR ----------------
+    # ---------------- SAFE CALCULATOR ----------------
 
     def safe_calculate(self, expression):
         allowed_operators = {
@@ -27,7 +28,7 @@ class UtilityCog(commands.Cog):
 
         def calculate(node):
             if isinstance(node, ast.Constant):
-                if isinstance(node.value, (int, float)):
+                if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
                     return node.value
                 raise ValueError("Invalid value.")
 
@@ -45,10 +46,17 @@ class UtilityCog(commands.Cog):
                 left = calculate(node.left)
                 right = calculate(node.right)
 
-                if isinstance(node.op, ast.Pow) and abs(right) > 100:
-                    raise ValueError("Exponent is too large.")
+                if isinstance(node.op, ast.Pow) and (
+                    abs(right) > 100 or abs(left) > 10**100
+                ):
+                    raise ValueError("Calculation too large.")
 
-                return op(left, right)
+                result = op(left, right)
+
+                if isinstance(result, (int, float)) and abs(result) > 10**100:
+                    raise ValueError("Result too large.")
+
+                return result
 
             raise ValueError("Invalid expression.")
 
@@ -57,16 +65,9 @@ class UtilityCog(commands.Cog):
 
     # ---------------- USER INFO ----------------
 
-    @commands.hybrid_command(
-        name="userinfo",
-        aliases=["ui", "user"],
-        description="Show information about a user."
-    )
-    async def userinfo(
-        self,
-        ctx,
-        member: discord.Member = None
-    ):
+    @commands.command(name="userinfo", aliases=["ui", "user"])
+    @commands.guild_only()
+    async def userinfo(self, ctx, member: discord.Member = None):
         member = member or ctx.author
 
         roles = [
@@ -91,16 +92,12 @@ class UtilityCog(commands.Cog):
         )
 
         embed.set_thumbnail(url=member.display_avatar.url)
-
         await ctx.send(embed=embed)
 
     # ---------------- SERVER INFO ----------------
 
-    @commands.hybrid_command(
-        name="serverinfo",
-        aliases=["si"],
-        description="Show information about this server."
-    )
+    @commands.command(name="serverinfo", aliases=["si"])
+    @commands.guild_only()
     async def serverinfo(self, ctx):
         guild = ctx.guild
 
@@ -117,7 +114,7 @@ class UtilityCog(commands.Cog):
                 f"**Channels:** `{len(guild.channels)}`\n"
                 f"**Roles:** `{len(guild.roles)}`\n"
                 f"**Boost Level:** `{guild.premium_tier}`\n"
-                f"**Boosts:** `{guild.premium_subscription_count}`\n"
+                f"**Boosts:** `{guild.premium_subscription_count or 0}`\n"
                 f"**Created:** <t:{int(guild.created_at.timestamp())}:F>"
             )
         )
@@ -129,16 +126,8 @@ class UtilityCog(commands.Cog):
 
     # ---------------- AVATAR ----------------
 
-    @commands.hybrid_command(
-        name="avatar",
-        aliases=["av"],
-        description="Show a user's avatar."
-    )
-    async def avatar(
-        self,
-        ctx,
-        member: discord.Member = None
-    ):
+    @commands.command(name="avatar", aliases=["av"])
+    async def avatar(self, ctx, member: discord.Member = None):
         member = member or ctx.author
 
         embed = discord.Embed(
@@ -153,20 +142,13 @@ class UtilityCog(commands.Cog):
 
     # ---------------- BANNER ----------------
 
-    @commands.hybrid_command(
-        name="banner",
-        description="Show a user's Discord banner."
-    )
-    async def banner(
-        self,
-        ctx,
-        member: discord.Member = None
-    ):
+    @commands.command(name="banner")
+    async def banner(self, ctx, member: discord.Member = None):
         member = member or ctx.author
 
         try:
             user = await self.bot.fetch_user(member.id)
-        except Exception:
+        except discord.HTTPException:
             user = member
 
         if not user.banner:
@@ -184,15 +166,12 @@ class UtilityCog(commands.Cog):
         )
 
         embed.set_image(url=user.banner.url)
-
         await ctx.send(embed=embed)
 
     # ---------------- ROLES ----------------
 
-    @commands.hybrid_command(
-        name="roles",
-        description="List all server roles."
-    )
+    @commands.command(name="roles")
+    @commands.guild_only()
     async def roles(self, ctx):
         guild = ctx.guild
 
@@ -211,29 +190,20 @@ class UtilityCog(commands.Cog):
             )
             return
 
-        text = " ".join(role.mention for role in roles)
+        role_text = " ".join(role.mention for role in roles)
 
-        if len(text) > 3900:
-            text = text[:3900] + "\n..."
+        if len(role_text) > 3900:
+            role_text = role_text[:3900] + "\n..."
 
         await ctx.send(
-            embed=info(
-                f"Roles — {guild.name}",
-                text
-            )
+            embed=info(f"Roles — {guild.name}", role_text)
         )
 
     # ---------------- ROLE INFO ----------------
 
-    @commands.hybrid_command(
-        name="roleinfo",
-        description="Show information about a role."
-    )
-    async def roleinfo(
-        self,
-        ctx,
-        role: discord.Role
-    ):
+    @commands.command(name="roleinfo")
+    @commands.guild_only()
+    async def roleinfo(self, ctx, role: discord.Role):
         embed = info(
             f"Role Info — {role.name}",
             (
@@ -252,10 +222,8 @@ class UtilityCog(commands.Cog):
 
     # ---------------- POLL ----------------
 
-    @commands.hybrid_command(
-        name="poll",
-        description="Create a yes/no poll."
-    )
+    @commands.command(name="poll")
+    @commands.guild_only()
     async def poll(self, ctx, *, question: str):
         embed = discord.Embed(
             title="📊 Poll",
@@ -277,17 +245,8 @@ class UtilityCog(commands.Cog):
 
     # ---------------- CALCULATOR ----------------
 
-    @commands.hybrid_command(
-        name="calculator",
-        aliases=["calc"],
-        description="Calculate a mathematical expression."
-    )
-    async def calculator(
-        self,
-        ctx,
-        *,
-        expression: str
-    ):
+    @commands.command(name="calculator", aliases=["calc"])
+    async def calculator(self, ctx, *, expression: str):
         expression = expression.replace("^", "**")
 
         if len(expression) > 100:
@@ -303,6 +262,9 @@ class UtilityCog(commands.Cog):
             result = self.safe_calculate(expression)
 
             if isinstance(result, float):
+                if not result == result or abs(result) == float("inf"):
+                    raise ValueError("Invalid result.")
+
                 if result.is_integer():
                     result = int(result)
                 else:
@@ -333,11 +295,7 @@ class UtilityCog(commands.Cog):
 
     # ---------------- STATISTICS ----------------
 
-    @commands.hybrid_command(
-        name="statistics",
-        aliases=["stats"],
-        description="Show KYŌKA statistics."
-    )
+    @commands.command(name="statistics", aliases=["stats"])
     async def statistics(self, ctx):
         guilds = len(self.bot.guilds)
 
@@ -352,13 +310,13 @@ class UtilityCog(commands.Cog):
         )
 
         embed = info(
-            "KYŌKA Statistics",
+            "Nayoa 2.0 Premium Statistics",
             (
                 f"**Servers:** `{guilds:,}`\n"
                 f"**Users:** `{members:,}`\n"
                 f"**Channels:** `{channels:,}`\n"
                 f"**Latency:** `{round(self.bot.latency * 1000)}ms`\n"
-                f"**Python:** `{discord.__version__}`"
+                f"**Python Library:** `{discord.__version__}`"
             )
         )
 
@@ -366,16 +324,14 @@ class UtilityCog(commands.Cog):
 
     # ---------------- HELP ----------------
 
-    @commands.hybrid_command(
-        name="help",
-        description="Show KYŌKA's commands."
-    )
+    @commands.command(name="help")
     async def help_command(self, ctx):
         embed = discord.Embed(
-            title="⚡ KYŌKA Help",
+            title="⚡ Nayoa 2.0 Premium Help",
             description=(
                 "Your all-in-one Discord assistant.\n\n"
-                "Use the categories below to explore KYŌKA."
+                "**Prefixes:** `$` and `?`\n"
+                "Example: `$userinfo` or `?userinfo`"
             ),
             color=discord.Color.dark_purple()
         )
@@ -401,8 +357,8 @@ class UtilityCog(commands.Cog):
         embed.add_field(
             name="🎮 Games",
             value=(
-                "`flip` • `dice` • `rps` • `slots`\n"
-                "`hunt` • `mines` • `blackjack`"
+                "`dice` • `rps` • `quiz` • `guess`\n"
+                "`gamescore` • `gamesleaderboard`"
             ),
             inline=False
         )
@@ -433,34 +389,10 @@ class UtilityCog(commands.Cog):
         )
 
         embed.set_footer(
-            text=f"Prefix: {ctx.prefix} • Slash commands are also available"
+            text="Nayoa 2.0 Premium • Prefixes: $ and ?"
         )
 
         await ctx.send(embed=embed)
-
-    # ---------------- COMMAND ERROR HANDLER ----------------
-
-    @commands.Cog.listener()
-    async def on_command_error(self, ctx, error):
-        if isinstance(error, commands.CommandNotFound):
-            return
-
-        if isinstance(error, commands.MissingRequiredArgument):
-            await ctx.send(
-                embed=error_embed(
-                    "Missing Argument",
-                    f"You're missing `{error.param.name}`."
-                )
-            )
-            return
-
-
-def error_embed(title, description):
-    return discord.Embed(
-        title=f"❌ {title}",
-        description=description,
-        color=discord.Color.red()
-    )
 
 
 async def setup(bot):
