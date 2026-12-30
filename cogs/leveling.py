@@ -1,3 +1,4 @@
+
 import random
 import time
 
@@ -10,15 +11,14 @@ from utils.embeds import success, error, info
 
 
 class Leveling(commands.Cog):
+
     def __init__(self, bot):
         self.bot = bot
-
-        # Per-user message cooldown.
         self.xp_cooldowns = {}
 
-    # =========================================================
+    # =====================================================
     # DATABASE
-    # =========================================================
+    # =====================================================
 
     async def get_settings(self, guild_id: int):
         row = await db.fetchone(
@@ -49,7 +49,7 @@ class Leveling(commands.Cog):
             """,
             (
                 guild_id,
-                "🎉 {user} reached **Level {level}**!"
+                "🎉 {user} reached Level {level}!"
             ),
             commit=True
         )
@@ -64,79 +64,50 @@ class Leveling(commands.Cog):
         )
 
     async def get_user(self, guild_id: int, user_id: int):
-        return await db.ensure_user(
-            guild_id,
-            user_id
-        )
+        return await db.ensure_user(guild_id, user_id)
 
-    # =========================================================
-    # XP CALCULATION
-    # =========================================================
+    # =====================================================
+    # XP CALCULATIONS
+    # =====================================================
 
     def xp_required(self, level: int):
-        """
-        XP required to reach the next level.
-
-        Example:
-        Level 1 -> 100 XP
-        Level 2 -> 150 XP
-        Level 3 -> 200 XP
-        """
         return 100 + ((level - 1) * 50)
 
     def total_xp_for_level(self, level: int):
         total = 0
 
         for current in range(1, level):
-            total += self.xp_required(
-                current
-            )
+            total += self.xp_required(current)
 
         return total
 
     def level_from_xp(self, xp: int):
         level = 1
 
-        while xp >= self.total_xp_for_level(
-            level + 1
-        ):
-            level += 1
+        while level < 1000:
+            required = self.total_xp_for_level(level + 1)
 
-            if level >= 1000:
+            if xp < required:
                 break
+
+            level += 1
 
         return level
 
     def progress_for_level(self, xp: int):
         level = self.level_from_xp(xp)
 
-        current_level_xp = self.total_xp_for_level(
-            level
-        )
+        current_level_xp = self.total_xp_for_level(level)
+        next_level_xp = self.total_xp_for_level(level + 1)
 
-        next_level_xp = self.total_xp_for_level(
-            level + 1
-        )
+        current = max(0, xp - current_level_xp)
+        required = next_level_xp - current_level_xp
 
-        current = max(
-            0,
-            xp - current_level_xp
-        )
+        return level, current, required
 
-        required = (
-            next_level_xp
-            - current_level_xp
-        )
-
-        return (
-            level,
-            current,
-            required
-        )
-
-    # =========================================================
+    # =====================================================
     # VARIABLES
-    # =========================================================
+    # =====================================================
 
     def replace_variables(
         self,
@@ -150,104 +121,58 @@ class Leveling(commands.Cog):
             "{displayname}": member.display_name,
             "{level}": str(level),
             "{server}": member.guild.name,
-            "{membercount}": str(
-                member.guild.member_count or 0
-            )
+            "{membercount}": str(member.guild.member_count or 0)
         }
 
         for key, value in replacements.items():
-            message = message.replace(
-                key,
-                value
-            )
+            message = message.replace(key, value)
 
         return message
 
-    # =========================================================
+    # =====================================================
     # MESSAGE XP
-    # =========================================================
+    # =====================================================
 
     @commands.Cog.listener()
-    async def on_message(
-        self,
-        message: discord.Message
-    ):
-        if message.author.bot:
+    async def on_message(self, message: discord.Message):
+
+        if message.author.bot or not message.guild:
             return
 
-        if not message.guild:
+        if not message.content.strip():
             return
 
-        if not message.content:
-            return
-
-        settings = await self.get_settings(
-            message.guild.id
-        )
+        settings = await self.get_settings(message.guild.id)
 
         if not settings["enabled"]:
             return
 
-        user_id = message.author.id
         guild_id = message.guild.id
+        user_id = message.author.id
 
-        cooldown_key = (
-            guild_id,
-            user_id
-        )
-
+        cooldown_key = (guild_id, user_id)
         now = time.time()
 
-        last_xp = self.xp_cooldowns.get(
-            cooldown_key,
-            0
-        )
-
-        cooldown = max(
-            1,
-            int(settings["cooldown"])
-        )
+        last_xp = self.xp_cooldowns.get(cooldown_key, 0)
+        cooldown = max(1, int(settings["cooldown"]))
 
         if now - last_xp < cooldown:
             return
 
-        self.xp_cooldowns[
-            cooldown_key
-        ] = now
+        self.xp_cooldowns[cooldown_key] = now
 
-        xp_min = max(
-            1,
-            int(settings["xp_min"])
-        )
+        xp_min = max(1, int(settings["xp_min"]))
+        xp_max = max(xp_min, int(settings["xp_max"]))
 
-        xp_max = max(
-            xp_min,
-            int(settings["xp_max"])
-        )
+        gained = random.randint(xp_min, xp_max)
 
-        gained = random.randint(
-            xp_min,
-            xp_max
-        )
+        user = await self.get_user(guild_id, user_id)
 
-        user = await self.get_user(
-            guild_id,
-            user_id
-        )
-
-        old_xp = int(
-            user["xp"] or 0
-        )
-
-        old_level = self.level_from_xp(
-            old_xp
-        )
+        old_xp = int(user["xp"] or 0)
+        old_level = self.level_from_xp(old_xp)
 
         new_xp = old_xp + gained
-
-        new_level = self.level_from_xp(
-            new_xp
-        )
+        new_level = self.level_from_xp(new_xp)
 
         await db.execute(
             """
@@ -257,30 +182,17 @@ class Leveling(commands.Cog):
             WHERE guild_id = ?
             AND user_id = ?
             """,
-            (
-                new_xp,
-                new_level,
-                guild_id,
-                user_id
-            ),
+            (new_xp, new_level, guild_id, user_id),
             commit=True
         )
-
-        # -----------------------------------------------------
-        # LEVEL UP
-        # -----------------------------------------------------
 
         if new_level <= old_level:
             return
 
-        channel_id = settings[
-            "levelup_channel_id"
-        ]
+        channel_id = settings["levelup_channel_id"]
 
         channel = (
-            message.guild.get_channel(
-                int(channel_id)
-            )
+            message.guild.get_channel(int(channel_id))
             if channel_id
             else message.channel
         )
@@ -290,7 +202,7 @@ class Leveling(commands.Cog):
 
         level_message = (
             settings["levelup_message"]
-            or "🎉 {user} reached **Level {level}**!"
+            or "🎉 {user} reached Level {level}!"
         )
 
         level_message = self.replace_variables(
@@ -321,24 +233,21 @@ class Leveling(commands.Cog):
         except discord.HTTPException:
             pass
 
-        # -----------------------------------------------------
-        # LEVEL ROLE REWARDS
-        # -----------------------------------------------------
-
         await self.apply_level_roles(
             message.author,
             new_level
         )
 
-    # =========================================================
+    # =====================================================
     # LEVEL ROLE REWARDS
-    # =========================================================
+    # =====================================================
 
     async def apply_level_roles(
         self,
         member: discord.Member,
         level: int
     ):
+
         rows = await db.fetchall(
             """
             SELECT *
@@ -347,10 +256,7 @@ class Leveling(commands.Cog):
             AND level <= ?
             ORDER BY level DESC
             """,
-            (
-                member.guild.id,
-                level
-            )
+            (member.guild.id, level)
         )
 
         if not rows:
@@ -359,9 +265,7 @@ class Leveling(commands.Cog):
         selected_role = None
 
         for row in rows:
-            role = member.guild.get_role(
-                int(row["role_id"])
-            )
+            role = member.guild.get_role(int(row["role_id"]))
 
             if role:
                 selected_role = role
@@ -376,63 +280,53 @@ class Leveling(commands.Cog):
         try:
             await member.add_roles(
                 selected_role,
-                reason=f"KYŌKA level {level} reward"
+                reason=f"Nayoa 2.0 Premium level {level} reward"
             )
         except discord.HTTPException:
             pass
 
-    # =========================================================
+    # =====================================================
     # LEVEL GROUP
-    # =========================================================
+    # =====================================================
 
-    @commands.hybrid_group(
+    @commands.group(
         name="level",
-        description="View and manage the leveling system."
+        invoke_without_command=True
     )
     @guild_only()
     async def level(self, ctx):
-        if ctx.invoked_subcommand is None:
-            await ctx.send(
-                embed=info(
-                    "⭐ Leveling",
-                    (
-                        "`k!level rank`\n"
-                        "`k!level level`\n"
-                        "`k!level leaderboard`\n"
-                        "`k!level settings`\n"
-                        "`k!level enable`\n"
-                        "`k!level disable`"
-                    )
-                )
-            )
 
-    # =========================================================
+        embed = info(
+            "⭐ Nayoa Leveling",
+            """
+`$level rank [member]`
+`$level level [member]`
+`$level leaderboard`
+`$level settings`
+`$level enable`
+`$level disable`
+"""
+        )
+
+        await ctx.send(embed=embed)
+
+    # =====================================================
     # RANK
-    # =========================================================
+    # =====================================================
 
-    @level.command(
-        name="rank",
-        description="Show your or another member's rank."
-    )
+    @level.command(name="rank")
     async def level_rank(
         self,
         ctx,
         member: discord.Member = None
     ):
+
         member = member or ctx.author
 
-        user = await self.get_user(
-            ctx.guild.id,
-            member.id
-        )
+        user = await self.get_user(ctx.guild.id, member.id)
+        xp = int(user["xp"] or 0)
 
-        xp = int(
-            user["xp"] or 0
-        )
-
-        level, current, required = (
-            self.progress_for_level(xp)
-        )
+        level, current, required = self.progress_for_level(xp)
 
         rows = await db.fetchall(
             """
@@ -451,30 +345,17 @@ class Leveling(commands.Cog):
                 rank = index
                 break
 
-        progress_percent = (
-            current / required * 100
-            if required
-            else 0
-        )
+        percentage = current / required * 100 if required else 0
 
-        bars = 10
-        filled = int(
-            progress_percent / 100 * bars
-        )
-
-        progress_bar = (
-            "█" * filled
-            + "░" * (bars - filled)
-        )
+        filled = min(10, int(percentage / 10))
+        progress_bar = "█" * filled + "░" * (10 - filled)
 
         embed = discord.Embed(
             title=f"⭐ {member.display_name}'s Rank",
             color=discord.Color.blurple()
         )
 
-        embed.set_thumbnail(
-            url=member.display_avatar.url
-        )
+        embed.set_thumbnail(url=member.display_avatar.url)
 
         embed.add_field(
             name="🏆 Level",
@@ -489,7 +370,7 @@ class Leveling(commands.Cog):
         )
 
         embed.add_field(
-            name="✨ XP",
+            name="✨ Total XP",
             value=f"`{xp}`",
             inline=True
         )
@@ -497,65 +378,49 @@ class Leveling(commands.Cog):
         embed.add_field(
             name="Progress",
             value=(
-                f"`{progress_bar}` "
-                f"`{current}/{required}` "
-                f"({progress_percent:.1f}%)"
+                f"`{progress_bar}`\n"
+                f"`{current}/{required} XP` "
+                f"({percentage:.1f}%)"
             ),
             inline=False
         )
 
-        await ctx.send(
-            embed=embed
-        )
+        await ctx.send(embed=embed)
 
-    # =========================================================
+    # =====================================================
     # LEVEL
-    # =========================================================
+    # =====================================================
 
-    @level.command(
-        name="level",
-        description="Show a member's level."
-    )
+    @level.command(name="level")
     async def level_level(
         self,
         ctx,
         member: discord.Member = None
     ):
+
         member = member or ctx.author
 
-        user = await self.get_user(
-            ctx.guild.id,
-            member.id
-        )
-
-        xp = int(
-            user["xp"] or 0
-        )
-
-        level = self.level_from_xp(
-            xp
-        )
+        user = await self.get_user(ctx.guild.id, member.id)
+        xp = int(user["xp"] or 0)
+        level = self.level_from_xp(xp)
 
         await ctx.send(
             embed=info(
-                "⭐ Level",
+                "⭐ Member Level",
                 f"{member.mention} is **Level {level}**."
             )
         )
 
-    # =========================================================
+    # =====================================================
     # LEADERBOARD
-    # =========================================================
+    # =====================================================
 
     @level.command(
         name="leaderboard",
-        aliases=["lb", "top"],
-        description="Show the server XP leaderboard."
+        aliases=["lb", "top"]
     )
-    async def level_leaderboard(
-        self,
-        ctx
-    ):
+    async def level_leaderboard(self, ctx):
+
         rows = await db.fetchall(
             """
             SELECT user_id, xp, level
@@ -568,45 +433,31 @@ class Leveling(commands.Cog):
         )
 
         if not rows:
-            await ctx.send(
+            return await ctx.send(
                 embed=info(
                     "🏆 Leaderboard",
                     "No XP data exists yet."
                 )
             )
-            return
 
         lines = []
+        medals = ["🥇", "🥈", "🥉"]
 
-        medals = [
-            "🥇",
-            "🥈",
-            "🥉"
-        ]
+        for index, row in enumerate(rows, 1):
 
-        for index, row in enumerate(
-            rows,
-            1
-        ):
-            member = ctx.guild.get_member(
-                int(row["user_id"])
+            member = ctx.guild.get_member(int(row["user_id"]))
+
+            name = (
+                member.display_name
+                if member
+                else f"User {row['user_id']}"
             )
 
-            if member:
-                name = member.display_name
-            else:
-                name = f"User {row['user_id']}"
-
-            prefix = (
-                medals[index - 1]
-                if index <= 3
-                else f"`#{index}`"
-            )
+            prefix = medals[index - 1] if index <= 3 else f"#{index}"
 
             lines.append(
                 f"{prefix} **{name}** — "
-                f"Level `{row['level']}` • "
-                f"`{row['xp']} XP`"
+                f"Level `{row['level']}` • `{row['xp']} XP`"
             )
 
         await ctx.send(
@@ -616,22 +467,15 @@ class Leveling(commands.Cog):
             )
         )
 
-    # =========================================================
+    # =====================================================
     # SETTINGS
-    # =========================================================
+    # =====================================================
 
-    @level.command(
-        name="settings",
-        description="Show leveling settings."
-    )
+    @level.command(name="settings")
     @commands.has_permissions(manage_guild=True)
-    async def level_settings(
-        self,
-        ctx
-    ):
-        settings = await self.get_settings(
-            ctx.guild.id
-        )
+    async def level_settings(self, ctx):
+
+        settings = await self.get_settings(ctx.guild.id)
 
         channel = (
             f"<#{settings['levelup_channel_id']}>"
@@ -646,26 +490,19 @@ class Leveling(commands.Cog):
 
         embed.add_field(
             name="Enabled",
-            value=(
-                "Yes"
-                if settings["enabled"]
-                else "No"
-            ),
+            value="Yes" if settings["enabled"] else "No",
             inline=True
         )
 
         embed.add_field(
             name="XP Range",
-            value=(
-                f"{settings['xp_min']}-"
-                f"{settings['xp_max']}"
-            ),
+            value=f"{settings['xp_min']}-{settings['xp_max']}",
             inline=True
         )
 
         embed.add_field(
             name="Cooldown",
-            value=f"{settings['cooldown']}s",
+            value=f"{settings['cooldown']} seconds",
             inline=True
         )
 
@@ -675,26 +512,17 @@ class Leveling(commands.Cog):
             inline=False
         )
 
-        await ctx.send(
-            embed=embed
-        )
+        await ctx.send(embed=embed)
 
-    # =========================================================
+    # =====================================================
     # ENABLE
-    # =========================================================
+    # =====================================================
 
-    @level.command(
-        name="enable",
-        description="Enable leveling."
-    )
+    @level.command(name="enable")
     @commands.has_permissions(manage_guild=True)
-    async def level_enable(
-        self,
-        ctx
-    ):
-        await self.get_settings(
-            ctx.guild.id
-        )
+    async def level_enable(self, ctx):
+
+        await self.get_settings(ctx.guild.id)
 
         await db.execute(
             """
@@ -707,27 +535,18 @@ class Leveling(commands.Cog):
         )
 
         await ctx.send(
-            embed=success(
-                "⭐ Leveling is now **enabled**."
-            )
+            embed=success("⭐ Leveling has been enabled!")
         )
 
-    # =========================================================
+    # =====================================================
     # DISABLE
-    # =========================================================
+    # =====================================================
 
-    @level.command(
-        name="disable",
-        description="Disable leveling."
-    )
+    @level.command(name="disable")
     @commands.has_permissions(manage_guild=True)
-    async def level_disable(
-        self,
-        ctx
-    ):
-        await self.get_settings(
-            ctx.guild.id
-        )
+    async def level_disable(self, ctx):
+
+        await self.get_settings(ctx.guild.id)
 
         await db.execute(
             """
@@ -740,248 +559,157 @@ class Leveling(commands.Cog):
         )
 
         await ctx.send(
-            embed=success(
-                "⭐ Leveling is now **disabled**."
-            )
+            embed=success("⭐ Leveling has been disabled!")
         )
 
-    # =========================================================
+    # =====================================================
     # XP ADMIN GROUP
-    # =========================================================
+    # =====================================================
 
-    @commands.hybrid_group(
+    @commands.group(
         name="xp",
-        description="Manage member XP."
+        invoke_without_command=True
     )
     @commands.has_permissions(manage_guild=True)
     @guild_only()
     async def xp(self, ctx):
-        if ctx.invoked_subcommand is None:
-            await ctx.send(
-                embed=info(
-                    "✨ XP Management",
-                    (
-                        "`k!xp add @user 100`\n"
-                        "`k!xp remove @user 100`\n"
-                        "`k!xp set @user 1000`"
-                    )
-                )
+
+        await ctx.send(
+            embed=info(
+                "✨ XP Management",
+                """
+`$xp add @user 100`
+`$xp remove @user 100`
+`$xp set @user 1000`
+"""
             )
+        )
 
-    # =========================================================
+    # =====================================================
     # ADD XP
-    # =========================================================
+    # =====================================================
 
-    @xp.command(
-        name="add",
-        description="Add XP to a member."
-    )
+    @xp.command(name="add")
     async def xp_add(
         self,
         ctx,
         member: discord.Member,
         amount: int
     ):
-        if amount <= 0:
-            await ctx.send(
+
+        if amount <= 0 or amount > 1_000_000:
+            return await ctx.send(
                 embed=error(
-                    "XP amount must be greater than 0."
+                    "XP amount must be between 1 and 1,000,000."
                 )
             )
-            return
 
-        if amount > 1_000_000:
-            await ctx.send(
-                embed=error(
-                    "Maximum XP change is 1,000,000."
-                )
-            )
-            return
+        user = await self.get_user(ctx.guild.id, member.id)
 
-        user = await self.get_user(
-            ctx.guild.id,
-            member.id
-        )
-
-        old_xp = int(
-            user["xp"] or 0
-        )
-
-        new_xp = old_xp + amount
-
-        old_level = self.level_from_xp(
-            old_xp
-        )
-
-        new_level = self.level_from_xp(
-            new_xp
-        )
+        new_xp = int(user["xp"] or 0) + amount
+        new_level = self.level_from_xp(new_xp)
 
         await db.execute(
             """
             UPDATE users
-            SET xp = ?,
-                level = ?
-            WHERE guild_id = ?
-            AND user_id = ?
+            SET xp = ?, level = ?
+            WHERE guild_id = ? AND user_id = ?
             """,
-            (
-                new_xp,
-                new_level,
-                ctx.guild.id,
-                member.id
-            ),
+            (new_xp, new_level, ctx.guild.id, member.id),
             commit=True
         )
 
+        await self.apply_level_roles(member, new_level)
+
         await ctx.send(
             embed=success(
-                f"✨ Added **{amount} XP** to "
-                f"{member.mention}."
+                "XP Added",
+                f"Added **{amount} XP** to {member.mention}."
             )
         )
 
-        if new_level > old_level:
-            await self.apply_level_roles(
-                member,
-                new_level
-            )
-
-    # =========================================================
+    # =====================================================
     # REMOVE XP
-    # =========================================================
+    # =====================================================
 
-    @xp.command(
-        name="remove",
-        description="Remove XP from a member."
-    )
+    @xp.command(name="remove")
     async def xp_remove(
         self,
         ctx,
         member: discord.Member,
         amount: int
     ):
-        if amount <= 0:
-            await ctx.send(
+
+        if amount <= 0 or amount > 1_000_000:
+            return await ctx.send(
                 embed=error(
-                    "XP amount must be greater than 0."
+                    "XP amount must be between 1 and 1,000,000."
                 )
             )
-            return
 
-        user = await self.get_user(
-            ctx.guild.id,
-            member.id
-        )
+        user = await self.get_user(ctx.guild.id, member.id)
 
-        old_xp = int(
-            user["xp"] or 0
-        )
-
-        new_xp = max(
-            0,
-            old_xp - amount
-        )
-
-        new_level = self.level_from_xp(
-            new_xp
-        )
+        new_xp = max(0, int(user["xp"] or 0) - amount)
+        new_level = self.level_from_xp(new_xp)
 
         await db.execute(
             """
             UPDATE users
-            SET xp = ?,
-                level = ?
-            WHERE guild_id = ?
-            AND user_id = ?
+            SET xp = ?, level = ?
+            WHERE guild_id = ? AND user_id = ?
             """,
-            (
-                new_xp,
-                new_level,
-                ctx.guild.id,
-                member.id
-            ),
+            (new_xp, new_level, ctx.guild.id, member.id),
             commit=True
         )
 
         await ctx.send(
             embed=success(
-                f"✨ Removed **{amount} XP** from "
-                f"{member.mention}."
+                "XP Removed",
+                f"Removed **{amount} XP** from {member.mention}."
             )
         )
 
-    # =========================================================
+    # =====================================================
     # SET XP
-    # =========================================================
+    # =====================================================
 
-    @xp.command(
-        name="set",
-        description="Set a member's XP."
-    )
+    @xp.command(name="set")
     async def xp_set(
         self,
         ctx,
         member: discord.Member,
         amount: int
     ):
-        if amount < 0:
-            await ctx.send(
+
+        if amount < 0 or amount > 10_000_000:
+            return await ctx.send(
                 embed=error(
-                    "XP cannot be negative."
+                    "XP must be between 0 and 10,000,000."
                 )
             )
-            return
 
-        if amount > 100_000_000:
-            await ctx.send(
-                embed=error(
-                    "Maximum XP is 100,000,000."
-                )
-            )
-            return
+        user = await self.get_user(ctx.guild.id, member.id)
 
-        new_level = self.level_from_xp(
-            amount
-        )
-
-        await self.get_user(
-            ctx.guild.id,
-            member.id
-        )
+        new_level = self.level_from_xp(amount)
 
         await db.execute(
             """
             UPDATE users
-            SET xp = ?,
-                level = ?
-            WHERE guild_id = ?
-            AND user_id = ?
+            SET xp = ?, level = ?
+            WHERE guild_id = ? AND user_id = ?
             """,
-            (
-                amount,
-                new_level,
-                ctx.guild.id,
-                member.id
-            ),
+            (amount, new_level, ctx.guild.id, member.id),
             commit=True
         )
 
         await ctx.send(
             embed=success(
-                f"✨ Set {member.mention}'s XP to "
-                f"**{amount}**.\n"
-                f"Level: **{new_level}**"
+                "XP Updated",
+                f"Set {member.mention}'s XP to **{amount}**.\n"
+                f"New level: **{new_level}**"
             )
-        )
-
-        await self.apply_level_roles(
-            member,
-            new_level
         )
 
 
 async def setup(bot):
-    await bot.add_cog(
-        Leveling(bot)
-    )
+    await bot.add_cog(Leveling(bot))
