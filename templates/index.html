@@ -1,0 +1,68 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nayoa 2.0 Premium Dashboard</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            background: #101010;
+            color: white;
+            font-family: Arial, sans-serif;
+            padding: 25px;
+        }
+        .container {
+            max-width: 850px;
+            margin: 40px auto;
+            background: #1d1d1d;
+            padding: 30px;
+            border: 1px solid #e5b900;
+            border-radius: 18px;
+        }
+        h1 { color: #ffcf00; }
+        .btn {
+            display: inline-block;
+            background: #ffcf00;
+            color: #111;
+            padding: 13px 20px;
+            border-radius: 8px;
+            text-decoration: none;
+            font-weight: bold;
+            margin-top: 15px;
+        }
+        .guild {
+            background: #292929;
+            padding: 15px;
+            margin: 12px 0;
+            border-radius: 9px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>👑 NAYOA 2.0 PREMIUM</h1>
+        <p>More Than Just a Bot!</p>
+
+        {% if user %}
+            <h2>Welcome, {{ user.username }}!</h2>
+            <h3>Your Manageable Discord Servers</h3>
+
+            {% for guild in guilds %}
+                <div class="guild">
+                    {{ guild.name }}
+                </div>
+            {% else %}
+                <p>No manageable servers found.</p>
+            {% endfor %}
+
+            <a class="btn" href="/logout">Logout</a>
+        {% else %}
+            <p>Login with Discord to access your dashboard.</p>
+            <a class="btn" href="/login">Login with Discord</a>
+        {% endif %}
+    </div>
+</body>
+</html>
