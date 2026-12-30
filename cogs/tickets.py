@@ -1,5 +1,6 @@
-import asyncio
+
 import io
+import re
 from datetime import datetime, timezone
 
 import discord
@@ -10,35 +11,38 @@ from utils.checks import guild_only
 from utils.embeds import success, error, info
 
 
+TICKET_CATEGORIES = {
+    "support": ("General Support", "🎫", "Get help from the support team."),
+    "report": ("Report", "🚨", "Report a member or problem."),
+    "giveaway": ("Giveaway", "🎁", "Get help with a giveaway."),
+    "other": ("Other", "📩", "Open another type of ticket."),
+}
+
+
+def utc_now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def safe_channel_name(name: str):
+    name = name.lower()
+    name = re.sub(r"[^a-z0-9-]", "-", name)
+    name = re.sub(r"-+", "-", name).strip("-")
+    return name[:70] or "user"
+
+
 class TicketCategorySelect(discord.ui.Select):
     def __init__(self, cog):
         self.cog = cog
 
         options = [
             discord.SelectOption(
-                label="General Support",
-                value="support",
-                emoji="🎫",
-                description="Get help from the support team."
-            ),
-            discord.SelectOption(
-                label="Report",
-                value="report",
-                emoji="🚨",
-                description="Report a member or problem."
-            ),
-            discord.SelectOption(
-                label="Giveaway",
-                value="giveaway",
-                emoji="🎁",
-                description="Get help with a giveaway."
-            ),
-            discord.SelectOption(
-                label="Other",
-                value="other",
-                emoji="📩",
-                description="Open another type of ticket."
-            ),
+                label=label,
+                value=key,
+                emoji=emoji,
+                description=description
+            )
+            for key, (label, emoji, description)
+            in TICKET_CATEGORIES.items()
         ]
 
         super().__init__(
@@ -126,9 +130,9 @@ class Tickets(commands.Cog):
     def cog_unload(self):
         self.auto_close_loop.cancel()
 
-    # =========================================================
+    # =====================================================
     # DATABASE HELPERS
-    # =========================================================
+    # =====================================================
 
     async def get_ticket_settings(self, guild_id: int, category: str):
         return await db.fetchone(
@@ -141,22 +145,17 @@ class Tickets(commands.Cog):
         )
 
     async def get_staff_role(self, guild_id: int, category: str):
-        row = await self.get_ticket_settings(
-            guild_id,
-            category
-        )
+        row = await self.get_ticket_settings(guild_id, category)
 
-        if not row:
+        if not row or not row["staff_role_id"]:
             return None
 
-        role_id = row["staff_role_id"]
+        guild = self.bot.get_guild(guild_id)
 
-        if not role_id:
+        if not guild:
             return None
 
-        return self.bot.get_guild(guild_id).get_role(
-            int(role_id)
-        )
+        return guild.get_role(int(row["staff_role_id"]))
 
     async def get_log_channel(self, guild_id: int):
         row = await db.fetchone(
@@ -164,6 +163,7 @@ class Tickets(commands.Cog):
             SELECT log_channel_id
             FROM ticket_settings
             WHERE guild_id = ?
+              AND log_channel_id IS NOT NULL
             LIMIT 1
             """,
             (guild_id,)
@@ -177,39 +177,55 @@ class Tickets(commands.Cog):
         if not guild:
             return None
 
-        return guild.get_channel(
-            int(row["log_channel_id"])
+        channel = guild.get_channel(int(row["log_channel_id"]))
+
+        return channel if isinstance(channel, discord.TextChannel) else None
+
+    async def get_ticket(self, channel_id: int, status=None):
+        query = """
+            SELECT *
+            FROM tickets
+            WHERE channel_id = ?
+        """
+        params = [channel_id]
+
+        if status:
+            query += " AND status = ?"
+            params.append(status)
+
+        return await db.fetchone(query, tuple(params))
+
+    async def is_ticket_staff(self, member, ticket):
+        if member.guild_permissions.manage_guild:
+            return True
+
+        role = await self.get_staff_role(
+            member.guild.id,
+            ticket["category"]
         )
 
-    # =========================================================
-    # SETUP
-    # =========================================================
+        return bool(role and role in member.roles)
 
-    @commands.hybrid_command(
-        name="ticketsetup",
-        description="Configure a ticket category staff role."
-    )
+    async def can_manage_ticket(self, member, ticket):
+        if await self.is_ticket_staff(member, ticket):
+            return True
+
+        return member.id == int(ticket["user_id"])
+
+    # =====================================================
+    # TICKET SETUP
+    # =====================================================
+
+    @commands.command(name="ticketsetup")
     @commands.has_permissions(manage_guild=True)
     @guild_only()
-    async def ticketsetup(
-        self,
-        ctx,
-        category: str,
-        staff_role: discord.Role
-    ):
+    async def ticketsetup(self, ctx, category: str, staff_role: discord.Role):
         category = category.lower()
 
-        allowed = {
-            "support",
-            "report",
-            "giveaway",
-            "other"
-        }
-
-        if category not in allowed:
+        if category not in TICKET_CATEGORIES:
             await ctx.send(
                 embed=error(
-                    "Invalid category.\n"
+                    "Invalid Category",
                     "Use: `support`, `report`, `giveaway`, or `other`."
                 )
             )
@@ -227,11 +243,7 @@ class Tickets(commands.Cog):
                 SET staff_role_id = ?
                 WHERE guild_id = ? AND category = ?
                 """,
-                (
-                    staff_role.id,
-                    ctx.guild.id,
-                    category
-                ),
+                (staff_role.id, ctx.guild.id, category),
                 commit=True
             )
         else:
@@ -241,44 +253,26 @@ class Tickets(commands.Cog):
                 (guild_id, category, staff_role_id)
                 VALUES (?, ?, ?)
                 """,
-                (
-                    ctx.guild.id,
-                    category,
-                    staff_role.id
-                ),
+                (ctx.guild.id, category, staff_role.id),
                 commit=True
             )
 
         await ctx.send(
             embed=success(
-                f"🎫 **{category.title()}** tickets will now use "
-                f"{staff_role.mention}."
+                "Ticket Setup Updated",
+                f"**{category.title()}** tickets will use {staff_role.mention}."
             )
         )
 
-    # =========================================================
-    # LOG CHANNEL
-    # =========================================================
+    # =====================================================
+    # TICKET LOG CHANNEL
+    # =====================================================
 
-    @commands.hybrid_command(
-        name="ticketlogs",
-        description="Set the ticket transcript/log channel."
-    )
+    @commands.command(name="ticketlogs")
     @commands.has_permissions(manage_guild=True)
     @guild_only()
-    async def ticketlogs(
-        self,
-        ctx,
-        channel: discord.TextChannel
-    ):
-        categories = [
-            "support",
-            "report",
-            "giveaway",
-            "other"
-        ]
-
-        for category in categories:
+    async def ticketlogs(self, ctx, channel: discord.TextChannel):
+        for category in TICKET_CATEGORIES:
             existing = await self.get_ticket_settings(
                 ctx.guild.id,
                 category
@@ -291,11 +285,7 @@ class Tickets(commands.Cog):
                     SET log_channel_id = ?
                     WHERE guild_id = ? AND category = ?
                     """,
-                    (
-                        channel.id,
-                        ctx.guild.id,
-                        category
-                    ),
+                    (channel.id, ctx.guild.id, category),
                     commit=True
                 )
             else:
@@ -305,39 +295,33 @@ class Tickets(commands.Cog):
                     (guild_id, category, log_channel_id)
                     VALUES (?, ?, ?)
                     """,
-                    (
-                        ctx.guild.id,
-                        category,
-                        channel.id
-                    ),
+                    (ctx.guild.id, category, channel.id),
                     commit=True
                 )
 
         await ctx.send(
             embed=success(
-                f"📄 Ticket logs will be sent to {channel.mention}."
+                "Ticket Logs Configured",
+                f"Transcripts will be sent to {channel.mention}."
             )
         )
 
-    # =========================================================
-    # PANEL
-    # =========================================================
+    # =====================================================
+    # TICKET PANEL
+    # =====================================================
 
-    @commands.hybrid_command(
-        name="ticketpanel",
-        description="Send the ticket panel."
-    )
+    @commands.command(name="ticketpanel")
     @commands.has_permissions(manage_guild=True)
     @guild_only()
     async def ticketpanel(self, ctx):
         embed = discord.Embed(
-            title="🎫 KYŌKA Support",
+            title="🎫 Nayoa 2.0 Premium Support",
             description=(
-                "Need help? Open a ticket below.\n\n"
+                "Need help? Open a ticket using the menu below.\n\n"
                 "🎫 **General Support**\n"
                 "Get help from the support team.\n\n"
                 "🚨 **Report**\n"
-                "Report a member or issue.\n\n"
+                "Report a member or problem.\n\n"
                 "🎁 **Giveaway**\n"
                 "Get help with a giveaway.\n\n"
                 "📩 **Other**\n"
@@ -347,49 +331,58 @@ class Tickets(commands.Cog):
         )
 
         if ctx.guild.icon:
-            embed.set_thumbnail(
-                url=ctx.guild.icon.url
-            )
+            embed.set_thumbnail(url=ctx.guild.icon.url)
+
+        embed.set_footer(
+            text="Nayoa 2.0 Premium • Support System"
+        )
 
         await ctx.send(
             embed=embed,
             view=TicketPanelView(self)
         )
 
-    # =========================================================
+    # =====================================================
     # CREATE TICKET
-    # =========================================================
+    # =====================================================
 
-    async def create_ticket(
-        self,
-        interaction: discord.Interaction,
-        category: str
-    ):
+    async def create_ticket(self, interaction, category: str):
         guild = interaction.guild
         user = interaction.user
+
+        if not guild or not isinstance(user, discord.Member):
+            await interaction.response.send_message(
+                "This panel can only be used inside a server.",
+                ephemeral=True
+            )
+            return
+
+        if category not in TICKET_CATEGORIES:
+            await interaction.response.send_message(
+                "Invalid ticket category.",
+                ephemeral=True
+            )
+            return
 
         existing = await db.fetchone(
             """
             SELECT *
             FROM tickets
             WHERE guild_id = ?
-            AND user_id = ?
-            AND status = 'open'
+              AND user_id = ?
+              AND status = 'open'
             """,
-            (
-                guild.id,
-                user.id
-            )
+            (guild.id, user.id)
         )
 
         if existing:
-            channel = guild.get_channel(
+            old_channel = guild.get_channel(
                 int(existing["channel_id"])
             )
 
-            if channel:
+            if old_channel:
                 await interaction.response.send_message(
-                    f"❌ You already have an open ticket: {channel.mention}",
+                    f"You already have an open ticket: {old_channel.mention}",
                     ephemeral=True
                 )
                 return
@@ -404,14 +397,23 @@ class Tickets(commands.Cog):
                 commit=True
             )
 
-        staff_role = await self.get_staff_role(
-            guild.id,
-            category
-        )
+        staff_role = await self.get_staff_role(guild.id, category)
 
         if not staff_role:
             await interaction.response.send_message(
-                "❌ This ticket category has not been configured yet.",
+                "This ticket category hasn't been configured yet.",
+                ephemeral=True
+            )
+            return
+
+        bot_member = guild.me
+
+        if not bot_member:
+            bot_member = guild.get_member(self.bot.user.id)
+
+        if not bot_member or not bot_member.guild_permissions.manage_channels:
+            await interaction.response.send_message(
+                "I need the **Manage Channels** permission to create tickets.",
                 ephemeral=True
             )
             return
@@ -422,17 +424,12 @@ class Tickets(commands.Cog):
         )
 
         if not category_channel:
-            category_channel = await guild.create_category(
-                "Tickets"
-            )
+            category_channel = await guild.create_category("Tickets")
 
-        safe_name = (
-            user.name.lower()
-            .replace(" ", "-")
-            .replace("_", "-")
+        channel_name = (
+            f"{category}-"
+            f"{safe_channel_name(user.name)}"
         )
-
-        channel_name = f"{category}-{safe_name}"
 
         overwrites = {
             guild.default_role: discord.PermissionOverwrite(
@@ -451,7 +448,7 @@ class Tickets(commands.Cog):
                 read_message_history=True,
                 manage_messages=True
             ),
-            guild.me: discord.PermissionOverwrite(
+            bot_member: discord.PermissionOverwrite(
                 view_channel=True,
                 send_messages=True,
                 read_message_history=True,
@@ -465,95 +462,96 @@ class Tickets(commands.Cog):
             category=category_channel,
             overwrites=overwrites,
             topic=(
-                f"KYŌKA ticket | "
-                f"User: {user.id} | "
+                f"Nayoa ticket | User: {user.id} | "
                 f"Category: {category}"
             )
         )
 
-        await db.execute(
-            """
-            INSERT INTO tickets
-            (
-                guild_id,
-                channel_id,
-                user_id,
-                category,
-                status,
-                created_at,
-                last_activity
+        now = utc_now()
+
+        try:
+            await db.execute(
+                """
+                INSERT INTO tickets
+                (
+                    guild_id,
+                    channel_id,
+                    user_id,
+                    category,
+                    status,
+                    created_at,
+                    last_activity
+                )
+                VALUES (?, ?, ?, ?, 'open', ?, ?)
+                """,
+                (
+                    guild.id,
+                    channel.id,
+                    user.id,
+                    category,
+                    now,
+                    now
+                ),
+                commit=True
             )
-            VALUES (?, ?, ?, ?, 'open', ?, ?)
-            """,
-            (
-                guild.id,
-                channel.id,
-                user.id,
-                category,
-                datetime.now(timezone.utc).isoformat(),
-                datetime.now(timezone.utc).isoformat()
-            ),
-            commit=True
-        )
+        except Exception:
+            try:
+                await channel.delete(
+                    reason="Ticket database entry failed"
+                )
+            except discord.HTTPException:
+                pass
+            raise
+
+        label = TICKET_CATEGORIES[category][0]
 
         embed = discord.Embed(
-            title=f"🎫 {category.title()} Ticket",
+            title=f"🎫 {label} Ticket",
             description=(
                 f"Welcome {user.mention}!\n\n"
-                f"A member of {staff_role.mention} will assist you shortly.\n\n"
-                "Please explain your issue clearly and provide "
-                "any useful information."
+                f"Our support team ({staff_role.mention}) will assist you.\n\n"
+                "Please explain your issue clearly."
             ),
             color=discord.Color.blurple()
         )
 
+        embed.set_footer(text="Nayoa 2.0 Premium Tickets")
+
         await channel.send(
             content=f"{user.mention} {staff_role.mention}",
             embed=embed,
-            view=TicketControlView(self)
+            view=TicketControlView(self),
+            allowed_mentions=discord.AllowedMentions(
+                users=True,
+                roles=True
+            )
         )
 
         await interaction.response.send_message(
-            f"✅ Ticket created: {channel.mention}",
+            f"Your ticket has been created: {channel.mention}",
             ephemeral=True
         )
 
-    # =========================================================
-    # CLAIM
-    # =========================================================
+    # =====================================================
+    # CLAIM TICKET
+    # =====================================================
 
-    async def claim_ticket(
-        self,
-        interaction: discord.Interaction
-    ):
-        if not interaction.channel:
-            return
-
-        ticket = await db.fetchone(
-            """
-            SELECT *
-            FROM tickets
-            WHERE channel_id = ?
-            AND status = 'open'
-            """,
-            (interaction.channel.id,)
+    async def claim_ticket(self, interaction):
+        ticket = await self.get_ticket(
+            interaction.channel.id,
+            "open"
         )
 
         if not ticket:
             await interaction.response.send_message(
-                "❌ This isn't an active ticket.",
+                "This isn't an active ticket.",
                 ephemeral=True
             )
             return
 
-        staff_role = await self.get_staff_role(
-            interaction.guild.id,
-            ticket["category"]
-        )
-
-        if not staff_role or staff_role not in interaction.user.roles:
+        if not await self.is_ticket_staff(interaction.user, ticket):
             await interaction.response.send_message(
-                "❌ You don't have the ticket staff role.",
+                "Only ticket staff can claim this ticket.",
                 ephemeral=True
             )
             return
@@ -566,7 +564,7 @@ class Tickets(commands.Cog):
             """,
             (
                 interaction.user.id,
-                datetime.now(timezone.utc).isoformat(),
+                utc_now(),
                 interaction.channel.id
             ),
             commit=True
@@ -574,34 +572,36 @@ class Tickets(commands.Cog):
 
         await interaction.response.send_message(
             embed=success(
-                f"🙋 Ticket claimed by {interaction.user.mention}."
+                "Ticket Claimed",
+                f"This ticket has been claimed by {interaction.user.mention}."
             )
         )
 
-    # =========================================================
-    # CLOSE
-    # =========================================================
+    # =====================================================
+    # CLOSE TICKET
+    # =====================================================
 
-    async def close_ticket(
-        self,
-        interaction: discord.Interaction
-    ):
-        ticket = await db.fetchone(
-            """
-            SELECT *
-            FROM tickets
-            WHERE channel_id = ?
-            AND status = 'open'
-            """,
-            (interaction.channel.id,)
+    async def close_ticket(self, interaction):
+        ticket = await self.get_ticket(
+            interaction.channel.id,
+            "open"
         )
 
         if not ticket:
             await interaction.response.send_message(
-                "❌ This ticket is already closed.",
+                "This ticket is already closed or doesn't exist.",
                 ephemeral=True
             )
             return
+
+        if not await self.can_manage_ticket(interaction.user, ticket):
+            await interaction.response.send_message(
+                "You don't have permission to close this ticket.",
+                ephemeral=True
+            )
+            return
+
+        now = utc_now()
 
         await db.execute(
             """
@@ -614,8 +614,8 @@ class Tickets(commands.Cog):
             """,
             (
                 interaction.user.id,
-                datetime.now(timezone.utc).isoformat(),
-                datetime.now(timezone.utc).isoformat(),
+                now,
+                now,
                 interaction.channel.id
             ),
             commit=True
@@ -638,31 +638,28 @@ class Tickets(commands.Cog):
 
         await interaction.response.send_message(
             embed=success(
-                "🔒 Ticket closed.\n"
-                "Use the **Reopen** button if it needs to be reopened."
+                "Ticket Closed",
+                "This ticket has been closed. Staff can reopen it if needed."
             )
         )
 
-    # =========================================================
-    # REOPEN
-    # =========================================================
+    # =====================================================
+    # REOPEN TICKET
+    # =====================================================
 
-    async def reopen_ticket(
-        self,
-        interaction: discord.Interaction
-    ):
-        ticket = await db.fetchone(
-            """
-            SELECT *
-            FROM tickets
-            WHERE channel_id = ?
-            """,
-            (interaction.channel.id,)
-        )
+    async def reopen_ticket(self, interaction):
+        ticket = await self.get_ticket(interaction.channel.id)
 
         if not ticket:
             await interaction.response.send_message(
-                "❌ Ticket information wasn't found.",
+                "Ticket information wasn't found.",
+                ephemeral=True
+            )
+            return
+
+        if not await self.can_manage_ticket(interaction.user, ticket):
+            await interaction.response.send_message(
+                "You don't have permission to reopen this ticket.",
                 ephemeral=True
             )
             return
@@ -681,7 +678,8 @@ class Tickets(commands.Cog):
                 member,
                 view_channel=True,
                 send_messages=True,
-                read_message_history=True
+                read_message_history=True,
+                attach_files=True
             )
 
         if staff_role:
@@ -697,392 +695,8 @@ class Tickets(commands.Cog):
             """
             UPDATE tickets
             SET status = 'open',
+                closed_by = NULL,
+                closed_at = NULL,
                 last_activity = ?
             WHERE channel_id = ?
             """,
-            (
-                datetime.now(timezone.utc).isoformat(),
-                interaction.channel.id
-            ),
-            commit=True
-        )
-
-        await interaction.response.send_message(
-            embed=success(
-                "🔓 Ticket reopened."
-            )
-        )
-
-    # =========================================================
-    # ADD USER
-    # =========================================================
-
-    @commands.hybrid_command(
-        name="ticketadd",
-        description="Add a member to the current ticket."
-    )
-    @guild_only()
-    async def ticketadd(
-        self,
-        ctx,
-        member: discord.Member
-    ):
-        ticket = await db.fetchone(
-            """
-            SELECT *
-            FROM tickets
-            WHERE channel_id = ?
-            AND status = 'open'
-            """,
-            (ctx.channel.id,)
-        )
-
-        if not ticket:
-            await ctx.send(
-                embed=error(
-                    "This isn't an open ticket."
-                )
-            )
-            return
-
-        await ctx.channel.set_permissions(
-            member,
-            view_channel=True,
-            send_messages=True,
-            read_message_history=True
-        )
-
-        await ctx.send(
-            embed=success(
-                f"➕ Added {member.mention} to the ticket."
-            )
-        )
-
-    # =========================================================
-    # REMOVE USER
-    # =========================================================
-
-    @commands.hybrid_command(
-        name="ticketremove",
-        description="Remove a member from the current ticket."
-    )
-    @guild_only()
-    async def ticketremove(
-        self,
-        ctx,
-        member: discord.Member
-    ):
-        ticket = await db.fetchone(
-            """
-            SELECT *
-            FROM tickets
-            WHERE channel_id = ?
-            AND status = 'open'
-            """,
-            (ctx.channel.id,)
-        )
-
-        if not ticket:
-            await ctx.send(
-                embed=error(
-                    "This isn't an open ticket."
-                )
-            )
-            return
-
-        await ctx.channel.set_permissions(
-            member,
-            overwrite=None
-        )
-
-        await ctx.send(
-            embed=success(
-                f"➖ Removed {member.mention} from the ticket."
-            )
-        )
-
-    # =========================================================
-    # TRANSCRIPT
-    # =========================================================
-
-    async def send_transcript(
-        self,
-        interaction: discord.Interaction
-    ):
-        await interaction.response.defer(
-            ephemeral=True
-        )
-
-        ticket = await db.fetchone(
-            """
-            SELECT *
-            FROM tickets
-            WHERE channel_id = ?
-            """,
-            (interaction.channel.id,)
-        )
-
-        if not ticket:
-            await interaction.followup.send(
-                "❌ Ticket information wasn't found.",
-                ephemeral=True
-            )
-            return
-
-        messages = []
-
-        try:
-            async for message in interaction.channel.history(
-                limit=1000,
-                oldest_first=True
-            ):
-                timestamp = message.created_at.strftime(
-                    "%Y-%m-%d %H:%M:%S"
-                )
-
-                content = message.content
-
-                if message.attachments:
-                    attachments = " ".join(
-                        attachment.url
-                        for attachment in message.attachments
-                    )
-
-                    content = (
-                        f"{content}\n"
-                        f"Attachments: {attachments}"
-                    )
-
-                messages.append(
-                    f"[{timestamp}] "
-                    f"{message.author} ({message.author.id}): "
-                    f"{content}"
-                )
-
-        except discord.Forbidden:
-            await interaction.followup.send(
-                "❌ I can't read the ticket history.",
-                ephemeral=True
-            )
-            return
-
-        if not messages:
-            messages.append(
-                "No messages were found."
-            )
-
-        transcript = "\n".join(messages)
-
-        data = io.BytesIO(
-            transcript.encode(
-                "utf-8",
-                errors="replace"
-            )
-        )
-
-        file = discord.File(
-            data,
-            filename=f"ticket-{interaction.channel.id}.txt"
-        )
-
-        log_channel = await self.get_log_channel(
-            interaction.guild.id
-        )
-
-        if log_channel:
-            await log_channel.send(
-                content=(
-                    f"📄 Transcript for "
-                    f"`{interaction.channel.name}`"
-                ),
-                file=file
-            )
-
-        await interaction.followup.send(
-            "✅ Transcript generated.",
-            file=discord.File(
-                io.BytesIO(
-                    transcript.encode(
-                        "utf-8",
-                        errors="replace"
-                    )
-                ),
-                filename=f"ticket-{interaction.channel.id}.txt"
-            ),
-            ephemeral=True
-        )
-
-    # =========================================================
-    # AUTO CLOSE
-    # =========================================================
-
-    @tasks.loop(minutes=10)
-    async def auto_close_loop(self):
-        try:
-            rows = await db.fetchall(
-                """
-                SELECT *
-                FROM tickets
-                WHERE status = 'open'
-                """
-            )
-
-            now = datetime.now(timezone.utc)
-
-            for ticket in rows:
-                last_activity = ticket["last_activity"]
-
-                if not last_activity:
-                    continue
-
-                try:
-                    last = datetime.fromisoformat(
-                        last_activity
-                    )
-
-                    if last.tzinfo is None:
-                        last = last.replace(
-                            tzinfo=timezone.utc
-                        )
-
-                except ValueError:
-                    continue
-
-                # 7 days of inactivity
-                if (now - last).total_seconds() < 7 * 86400:
-                    continue
-
-                guild = self.bot.get_guild(
-                    int(ticket["guild_id"])
-                )
-
-                if not guild:
-                    continue
-
-                channel = guild.get_channel(
-                    int(ticket["channel_id"])
-                )
-
-                if not channel:
-                    await db.execute(
-                        """
-                        UPDATE tickets
-                        SET status = 'closed'
-                        WHERE channel_id = ?
-                        """,
-                        (ticket["channel_id"],),
-                        commit=True
-                    )
-                    continue
-
-                await db.execute(
-                    """
-                    UPDATE tickets
-                    SET status = 'closed',
-                        closed_at = ?
-                    WHERE channel_id = ?
-                    """,
-                    (
-                        now.isoformat(),
-                        ticket["channel_id"]
-                    ),
-                    commit=True
-                )
-
-                try:
-                    await channel.send(
-                        "🔒 This ticket was automatically closed "
-                        "after 7 days of inactivity."
-                    )
-
-                    await channel.set_permissions(
-                        guild.default_role,
-                        view_channel=False
-                    )
-
-                    member = guild.get_member(
-                        int(ticket["user_id"])
-                    )
-
-                    if member:
-                        await channel.set_permissions(
-                            member,
-                            view_channel=False
-                        )
-
-                except discord.HTTPException:
-                    pass
-
-        except Exception as exc:
-            print(
-                f"[KYŌKA] Ticket auto-close error: "
-                f"{type(exc).__name__}: {exc}"
-            )
-
-    @auto_close_loop.before_loop
-    async def before_auto_close(self):
-        await self.bot.wait_until_ready()
-
-    # =========================================================
-    # ACTIVITY TRACKING
-    # =========================================================
-
-    @commands.Cog.listener()
-    async def on_message(self, message):
-        if message.author.bot:
-            return
-
-        if not message.guild:
-            return
-
-        ticket = await db.fetchone(
-            """
-            SELECT *
-            FROM tickets
-            WHERE channel_id = ?
-            AND status = 'open'
-            """,
-            (message.channel.id,)
-        )
-
-        if not ticket:
-            return
-
-        await db.execute(
-            """
-            UPDATE tickets
-            SET last_activity = ?
-            WHERE channel_id = ?
-            """,
-            (
-                datetime.now(timezone.utc).isoformat(),
-                message.channel.id
-            ),
-            commit=True
-        )
-
-
-async def setup(bot):
-    # Persistent panel/control views
-    bot.add_view(
-        TicketPanelView(
-            None
-        )
-    )
-
-    cog = Tickets(bot)
-
-    # Replace the temporary panel view with the real cog.
-    bot.add_view(
-        TicketPanelView(
-            cog
-        )
-    )
-
-    bot.add_view(
-        TicketControlView(
-            cog
-        )
-    )
-
-    await bot.add_cog(cog)
