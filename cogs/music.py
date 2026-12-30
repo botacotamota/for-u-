@@ -1,12 +1,14 @@
+
+import os
 import asyncio
 import random
-from typing import Optional
 
 import discord
+import wavelink
 from discord.ext import commands
 
-from utils.embeds import base_embed, success, error, premium
 from config import OWNER_ID
+from utils.embeds import base_embed, success, error, premium
 
 
 class MusicPlayer:
@@ -19,12 +21,7 @@ class MusicPlayer:
         self.twenty_four_seven = False
         self.voice_client = None
         self.text_channel = None
-        self.playing = False
-
-    def clear(self):
-        self.queue.clear()
-        self.current = None
-        self.playing = False
+        self.lock = asyncio.Lock()
 
 
 class MusicControlView(discord.ui.View):
@@ -32,68 +29,77 @@ class MusicControlView(discord.ui.View):
         super().__init__(timeout=None)
         self.cog = cog
 
-    @discord.ui.button(
-        label="Pause",
-        emoji="⏸️",
-        style=discord.ButtonStyle.primary,
-        custom_id="kyoka_music_pause"
-    )
-    async def pause(
-        self,
-        interaction: discord.Interaction,
-        button: discord.ui.Button
-    ):
+    async def check_player(self, interaction):
+        if not interaction.guild:
+            await interaction.response.send_message(
+                "This control only works inside a server.",
+                ephemeral=True
+            )
+            return None
+
+        if not await self.cog.interaction_premium_check(interaction):
+            return None
+
         player = self.cog.get_player(interaction.guild.id)
 
         if not player.voice_client:
             await interaction.response.send_message(
-                "❌ I'm not connected to a voice channel.",
+                "❌ Music player is not connected.",
+                ephemeral=True
+            )
+            return None
+
+        return player
+
+    @discord.ui.button(
+        label="Pause / Resume",
+        emoji="⏯️",
+        style=discord.ButtonStyle.primary,
+        custom_id="nayoa_music_pause"
+    )
+    async def pause(self, interaction, button):
+        state = await self.check_player(interaction)
+        if not state:
+            return
+
+        voice = state.voice_client
+
+        if not voice.current:
+            await interaction.response.send_message(
+                "Nothing is playing.",
                 ephemeral=True
             )
             return
 
-        if player.voice_client.is_playing():
-            player.voice_client.pause()
-            await interaction.response.send_message(
-                "⏸️ Music paused.",
-                ephemeral=True
-            )
-        elif player.voice_client.is_paused():
-            player.voice_client.resume()
-            await interaction.response.send_message(
-                "▶️ Music resumed.",
-                ephemeral=True
-            )
-        else:
-            await interaction.response.send_message(
-                "❌ Nothing is currently playing.",
-                ephemeral=True
-            )
+        await voice.pause(not voice.paused)
+
+        await interaction.response.send_message(
+            "▶️ Resumed." if voice.paused is False else "⏸️ Paused.",
+            ephemeral=True
+        )
 
     @discord.ui.button(
         label="Skip",
         emoji="⏭️",
         style=discord.ButtonStyle.success,
-        custom_id="kyoka_music_skip"
+        custom_id="nayoa_music_skip"
     )
-    async def skip(
-        self,
-        interaction: discord.Interaction,
-        button: discord.ui.Button
-    ):
-        player = self.cog.get_player(interaction.guild.id)
+    async def skip(self, interaction, button):
+        state = await self.check_player(interaction)
+        if not state:
+            return
 
-        if not player.voice_client:
+        if not state.voice_client.current:
             await interaction.response.send_message(
-                "❌ I'm not connected to voice.",
+                "Nothing is playing.",
                 ephemeral=True
             )
             return
 
-        player.voice_client.stop()
+        await state.voice_client.skip()
 
         await interaction.response.send_message(
-            "⏭️ Skipped.",
+            "⏭️ Track skipped.",
             ephemeral=True
         )
 
@@ -101,19 +107,17 @@ class MusicControlView(discord.ui.View):
         label="Loop",
         emoji="🔁",
         style=discord.ButtonStyle.secondary,
-        custom_id="kyoka_music_loop"
+        custom_id="nayoa_music_loop"
     )
-    async def loop(
-        self,
-        interaction: discord.Interaction,
-        button: discord.ui.Button
-    ):
-        player = self.cog.get_player(interaction.guild.id)
+    async def loop(self, interaction, button):
+        state = await self.check_player(interaction)
+        if not state:
+            return
 
-        player.loop = not player.loop
+        state.loop = not state.loop
 
         await interaction.response.send_message(
-            f"🔁 Loop: **{'ON' if player.loop else 'OFF'}**",
+            f"🔁 Loop: **{'ON' if state.loop else 'OFF'}**",
             ephemeral=True
         )
 
@@ -121,23 +125,21 @@ class MusicControlView(discord.ui.View):
         label="Shuffle",
         emoji="🔀",
         style=discord.ButtonStyle.secondary,
-        custom_id="kyoka_music_shuffle"
+        custom_id="nayoa_music_shuffle"
     )
-    async def shuffle(
-        self,
-        interaction: discord.Interaction,
-        button: discord.ui.Button
-    ):
-        player = self.cog.get_player(interaction.guild.id)
+    async def shuffle(self, interaction, button):
+        state = await self.check_player(interaction)
+        if not state:
+            return
 
-        if len(player.queue) < 2:
+        if len(state.queue) < 2:
             await interaction.response.send_message(
-                "❌ Not enough songs in the queue.",
+                "Not enough tracks in the queue.",
                 ephemeral=True
             )
             return
 
-        random.shuffle(player.queue)
+        random.shuffle(state.queue)
 
         await interaction.response.send_message(
             "🔀 Queue shuffled.",
@@ -148,20 +150,17 @@ class MusicControlView(discord.ui.View):
         label="Stop",
         emoji="⏹️",
         style=discord.ButtonStyle.danger,
-        custom_id="kyoka_music_stop"
+        custom_id="nayoa_music_stop"
     )
-    async def stop(
-        self,
-        interaction: discord.Interaction,
-        button: discord.ui.Button
-    ):
-        player = self.cog.get_player(interaction.guild.id)
+    async def stop(self, interaction, button):
+        state = await self.check_player(interaction)
+        if not state:
+            return
 
-        player.queue.clear()
-        player.current = None
+        state.queue.clear()
+        state.current = None
 
-        if player.voice_client:
-            player.voice_client.stop()
+        await state.voice_client.stop()
 
         await interaction.response.send_message(
             "⏹️ Music stopped and queue cleared.",
@@ -170,32 +169,55 @@ class MusicControlView(discord.ui.View):
 
 
 class MusicCog(commands.Cog):
+
     def __init__(self, bot):
         self.bot = bot
         self.players = {}
+        self.node_ready = False
 
-    # =========================================================
-    # PLAYER
-    # =========================================================
+    async def cog_load(self):
+        uri = os.getenv("LAVALINK_URI")
+        password = os.getenv("LAVALINK_PASSWORD")
+
+        if not uri or not password:
+            print(
+                "[Nayoa Music] Lavalink environment variables "
+                "are missing."
+            )
+            return
+
+        try:
+            node = wavelink.Node(
+                identifier="NayoaNode",
+                uri=uri,
+                password=password
+            )
+
+            await wavelink.Pool.connect(
+                nodes=[node],
+                client=self.bot
+            )
+
+            self.node_ready = True
+            print("[Nayoa Music] Lavalink connected.")
+
+        except Exception as exc:
+            print(f"[Nayoa Music] Lavalink connection failed: {exc}")
+
+        self.bot.add_view(MusicControlView(self))
 
     def get_player(self, guild_id: int):
         if guild_id not in self.players:
-            self.players[guild_id] = MusicPlayer(
-                guild_id
-            )
+            self.players[guild_id] = MusicPlayer(guild_id)
 
         return self.players[guild_id]
 
-    # =========================================================
-    # PREMIUM CHECK
-    # =========================================================
-
-    async def premium_check(
-        self,
-        ctx: commands.Context
-    ):
+    async def premium_check(self, ctx):
         if ctx.author.id == OWNER_ID:
             return True
+
+        if not ctx.guild:
+            return False
 
         premium_cog = self.bot.get_cog("PremiumCog")
 
@@ -208,35 +230,54 @@ class MusicCog(commands.Cog):
             )
             return False
 
-        if not await premium_cog.is_premium(
-            ctx.guild.id
-        ):
+        if not await premium_cog.is_premium(ctx.guild.id):
             await ctx.send(
                 embed=premium(
                     "💎 Premium Required",
-                    (
-                        "Music is a **KYŌKA Premium** feature.\n\n"
-                        "This server needs Premium to use music."
-                    )
+                    "Music is a **Nayoa 2.0 Premium** feature."
                 )
             )
             return False
 
         return True
 
-    # =========================================================
-    # JOIN VOICE
-    # =========================================================
+    async def interaction_premium_check(self, interaction):
+        if interaction.user.id == OWNER_ID:
+            return True
 
-    async def connect_to_voice(
-        self,
-        ctx: commands.Context
-    ):
+        premium_cog = self.bot.get_cog("PremiumCog")
+
+        if not premium_cog:
+            await interaction.response.send_message(
+                "Premium system is unavailable.",
+                ephemeral=True
+            )
+            return False
+
+        if not await premium_cog.is_premium(interaction.guild.id):
+            await interaction.response.send_message(
+                "💎 This server needs Nayoa Premium.",
+                ephemeral=True
+            )
+            return False
+
+        return True
+
+    async def connect_to_voice(self, ctx):
         if not ctx.author.voice:
             await ctx.send(
                 embed=error(
                     "Voice Channel Required",
-                    "You need to join a voice channel first."
+                    "Join a voice channel first."
+                )
+            )
+            return None
+
+        if not self.node_ready:
+            await ctx.send(
+                embed=error(
+                    "Music Backend Offline",
+                    "Lavalink is not connected. Check the hosting settings."
                 )
             )
             return None
@@ -246,14 +287,24 @@ class MusicCog(commands.Cog):
 
         try:
             if voice:
+                if not isinstance(voice, wavelink.Player):
+                    await voice.disconnect()
+                    voice = None
+
+            if voice:
                 if voice.channel.id != channel.id:
                     await voice.move_to(channel)
+            else:
+                voice = await channel.connect(
+                    cls=wavelink.Player,
+                    self_deaf=True
+                )
 
-                return voice
+            state = self.get_player(ctx.guild.id)
+            state.voice_client = voice
+            state.text_channel = ctx.channel
 
-            voice = await channel.connect(
-                self_deaf=True
-            )
+            await voice.set_volume(state.volume)
 
             return voice
 
@@ -261,246 +312,285 @@ class MusicCog(commands.Cog):
             await ctx.send(
                 embed=error(
                     "Voice Permission Missing",
-                    (
-                        "I need **Connect** and **Speak** "
-                        "permissions in that voice channel."
-                    )
+                    "I need Connect and Speak permissions."
                 )
             )
-            return None
 
-        except discord.ClientException:
+        except Exception as exc:
             await ctx.send(
                 embed=error(
                     "Voice Error",
-                    "I couldn't connect to the voice channel."
+                    f"Could not connect: `{type(exc).__name__}`"
                 )
             )
-            return None
 
-    # =========================================================
-    # PLAY
-    # =========================================================
+        return None
 
-    @commands.hybrid_command(
-        name="play",
-        description="Play music in your voice channel."
-    )
+    async def play_next(self, guild_id):
+        state = self.get_player(guild_id)
+
+        async with state.lock:
+            voice = state.voice_client
+
+            if not voice or not voice.connected:
+                return
+
+            if voice.current:
+                return
+
+            if not state.queue:
+                state.current = None
+                return
+
+            track = state.queue.pop(0)
+            state.current = track
+
+            try:
+                await voice.play(
+                    track,
+                    volume=state.volume
+                )
+
+                if state.text_channel:
+                    await state.text_channel.send(
+                        embed=success(
+                            "🎵 Now Playing",
+                            (
+                                f"**{track.title}**\n"
+                                f"🔊 Volume: `{state.volume}%`\n"
+                                f"🔁 Loop: "
+                                f"`{'ON' if state.loop else 'OFF'}`"
+                            )
+                        ),
+                        view=MusicControlView(self)
+                    )
+
+            except Exception as exc:
+                state.current = None
+                print(f"[Nayoa Music] Playback error: {exc}")
+
+                if state.queue:
+                    asyncio.create_task(
+                        self.play_next(guild_id)
+                    )
+
+    @commands.Cog.listener()
+    async def on_wavelink_track_end(self, payload):
+        voice = payload.player
+
+        if not voice or not voice.guild:
+            return
+
+        state = self.get_player(voice.guild.id)
+
+        if state.voice_client != voice:
+            return
+
+        reason = str(payload.reason).lower()
+
+        if reason == "finished" and state.loop and state.current:
+            try:
+                await voice.play(
+                    state.current,
+                    volume=state.volume
+                )
+                return
+            except Exception as exc:
+                print(f"[Nayoa Music] Loop error: {exc}")
+
+        state.current = None
+
+        if state.queue:
+            await self.play_next(voice.guild.id)
+
+    @commands.Cog.listener()
+    async def on_wavelink_track_exception(self, payload):
+        voice = payload.player
+
+        if not voice or not voice.guild:
+            return
+
+        state = self.get_player(voice.guild.id)
+        state.current = None
+
+        if state.queue:
+            await asyncio.sleep(1)
+            await self.play_next(voice.guild.id)
+
+    @commands.command(name="play", aliases=["p"])
     @commands.guild_only()
-    async def play(
-        self,
-        ctx: commands.Context,
-        *,
-        query: str
-    ):
+    async def play_command(self, ctx, *, query: str):
         if not await self.premium_check(ctx):
             return
 
         voice = await self.connect_to_voice(ctx)
-
         if not voice:
             return
 
-        player = self.get_player(
-            ctx.guild.id
-        )
+        try:
+            tracks = await wavelink.Playable.search(query)
 
-        player.voice_client = voice
-        player.text_channel = ctx.channel
+            if not tracks:
+                await ctx.send(
+                    embed=error(
+                        "No Results",
+                        "No playable tracks were found."
+                    )
+                )
+                return
 
-        # This is the music request layer.
-        # Lavalink / Wavelink should be connected here.
-        player.queue.append({
-            "title": query,
-            "url": query,
-            "requester": ctx.author.id
-        })
+            if isinstance(tracks, wavelink.Playlist):
+                selected_tracks = list(tracks.tracks)
+            else:
+                selected_tracks = list(tracks)
 
-        if player.playing:
+            if not selected_tracks:
+                await ctx.send(
+                    embed=error(
+                        "No Results",
+                        "The search returned no tracks."
+                    )
+                )
+                return
+
+            state = self.get_player(ctx.guild.id)
+
+            for track in selected_tracks:
+                state.queue.append(track)
+
+            if not voice.current:
+                await self.play_next(ctx.guild.id)
+
+                await ctx.send(
+                    embed=success(
+                        "Music Added",
+                        f"Added **{len(selected_tracks)}** track(s)."
+                    )
+                )
+            else:
+                await ctx.send(
+                    embed=success(
+                        "Added to Queue",
+                        (
+                            f"🎵 **{selected_tracks[0].title}**\n"
+                            f"Added `{len(selected_tracks)}` track(s)."
+                        )
+                    )
+                )
+
+        except Exception as exc:
             await ctx.send(
-                embed=success(
-                    "Added to Queue",
-                    f"🎵 **{query}** has been added to the queue."
+                embed=error(
+                    "Music Error",
+                    f"Could not load music: `{type(exc).__name__}`"
                 )
             )
-            return
 
-        player.current = player.queue.pop(0)
-        player.playing = True
-
-        await ctx.send(
-            embed=success(
-                "🎵 Music",
-                (
-                    f"**Now Playing**\n"
-                    f"🎶 {player.current['title']}\n\n"
-                    f"🔊 Volume: `{player.volume}%`\n"
-                    f"🔁 Loop: `{'ON' if player.loop else 'OFF'}`"
-                )
-            ),
-            view=MusicControlView(self)
-        )
-
-    # =========================================================
-    # SEARCH
-    # =========================================================
-
-    @commands.hybrid_command(
-        name="search",
-        description="Search for a song."
-    )
+    @commands.command(name="search")
     @commands.guild_only()
-    async def search(
-        self,
-        ctx: commands.Context,
-        *,
-        query: str
-    ):
+    async def search(self, ctx, *, query: str):
         if not await self.premium_check(ctx):
             return
 
-        await ctx.send(
-            embed=base_embed(
-                "🔎 Music Search",
-                (
-                    f"Searching for:\n"
-                    f"**{query}**\n\n"
-                    "Your Lavalink music backend will provide "
-                    "the playable results."
+        if not self.node_ready:
+            await ctx.send(
+                embed=error("Backend Offline", "Lavalink is not connected.")
+            )
+            return
+
+        try:
+            tracks = await wavelink.Playable.search(query)
+
+            if not tracks:
+                await ctx.send(
+                    embed=error("No Results", "No tracks found.")
+                )
+                return
+
+            if isinstance(tracks, wavelink.Playlist):
+                tracks = tracks.tracks
+
+            lines = []
+
+            for index, track in enumerate(list(tracks)[:5], start=1):
+                lines.append(
+                    f"`{index}.` **{track.title}**"
+                )
+
+            await ctx.send(
+                embed=base_embed(
+                    "🔎 Music Search",
+                    "\n".join(lines)
                 )
             )
-        )
 
-    # =========================================================
-    # PAUSE
-    # =========================================================
-
-    @commands.hybrid_command(
-        name="pause",
-        description="Pause the current song."
-    )
-    async def pause(
-        self,
-        ctx: commands.Context
-    ):
-        if not await self.premium_check(ctx):
-            return
-
-        voice = ctx.guild.voice_client
-
-        if not voice or not voice.is_playing():
+        except Exception as exc:
             await ctx.send(
                 embed=error(
-                    "Nothing Playing",
-                    "There is no music currently playing."
+                    "Search Error",
+                    f"`{type(exc).__name__}`"
                 )
             )
-            return
 
-        voice.pause()
-
-        await ctx.send(
-            embed=success(
-                "Paused",
-                "⏸️ Music has been paused."
-            )
-        )
-
-    # =========================================================
-    # RESUME
-    # =========================================================
-
-    @commands.hybrid_command(
-        name="resume",
-        description="Resume paused music."
-    )
-    async def resume(
-        self,
-        ctx: commands.Context
-    ):
+    @commands.command(name="pause")
+    @commands.guild_only()
+    async def pause(self, ctx):
         if not await self.premium_check(ctx):
             return
 
         voice = ctx.guild.voice_client
 
-        if not voice or not voice.is_paused():
-            await ctx.send(
-                embed=error(
-                    "Nothing Paused",
-                    "There is no paused music."
-                )
-            )
+        if not isinstance(voice, wavelink.Player) or not voice.current:
+            await ctx.send(embed=error("Nothing Playing", "No track is playing."))
             return
 
-        voice.resume()
+        await voice.pause(True)
+        await ctx.send(embed=success("Paused", "⏸️ Music paused."))
 
-        await ctx.send(
-            embed=success(
-                "Resumed",
-                "▶️ Music has resumed."
-            )
-        )
-
-    # =========================================================
-    # SKIP
-    # =========================================================
-
-    @commands.hybrid_command(
-        name="skip",
-        description="Skip the current song."
-    )
-    async def skip(
-        self,
-        ctx: commands.Context
-    ):
+    @commands.command(name="resume")
+    @commands.guild_only()
+    async def resume(self, ctx):
         if not await self.premium_check(ctx):
             return
 
         voice = ctx.guild.voice_client
 
-        if not voice:
-            await ctx.send(
-                embed=error(
-                    "Not Connected",
-                    "I'm not connected to a voice channel."
-                )
-            )
+        if not isinstance(voice, wavelink.Player) or not voice.paused:
+            await ctx.send(embed=error("Nothing Paused", "No paused track found."))
             return
 
-        voice.stop()
+        await voice.pause(False)
+        await ctx.send(embed=success("Resumed", "▶️ Music resumed."))
 
-        await ctx.send(
-            embed=success(
-                "Skipped",
-                "⏭️ Current song skipped."
-            )
-        )
-
-    # =========================================================
-    # STOP
-    # =========================================================
-
-    @commands.hybrid_command(
-        name="stop",
-        description="Stop music and clear the queue."
-    )
-    async def stop(
-        self,
-        ctx: commands.Context
-    ):
+    @commands.command(name="skip")
+    @commands.guild_only()
+    async def skip(self, ctx):
         if not await self.premium_check(ctx):
             return
 
-        player = self.get_player(
-            ctx.guild.id
-        )
-
-        player.clear()
-
         voice = ctx.guild.voice_client
 
-        if voice:
-            voice.stop()
+        if not isinstance(voice, wavelink.Player) or not voice.current:
+            await ctx.send(embed=error("Nothing Playing", "No track is playing."))
+            return
+
+        await voice.skip()
+        await ctx.send(embed=success("Skipped", "⏭️ Track skipped."))
+
+    @commands.command(name="stop")
+    @commands.guild_only()
+    async def stop(self, ctx):
+        if not await self.premium_check(ctx):
+            return
+
+        state = self.get_player(ctx.guild.id)
+        state.queue.clear()
+        state.current = None
+
+        voice = state.voice_client
+
+        if voice and voice.connected:
+            await voice.stop()
 
         await ctx.send(
             embed=success(
@@ -509,35 +599,22 @@ class MusicCog(commands.Cog):
             )
         )
 
-    # =========================================================
-    # LEAVE
-    # =========================================================
-
-    @commands.hybrid_command(
-        name="leave",
-        description="Leave the voice channel."
-    )
-    async def leave(
-        self,
-        ctx: commands.Context
-    ):
+    @commands.command(name="leave")
+    @commands.guild_only()
+    async def leave(self, ctx):
         if not await self.premium_check(ctx):
             return
 
-        voice = ctx.guild.voice_client
+        state = self.get_player(ctx.guild.id)
+        voice = state.voice_client
 
         if not voice:
-            await ctx.send(
-                "❌ I'm not in a voice channel."
-            )
+            await ctx.send("I'm not connected to voice.")
             return
 
-        player = self.get_player(
-            ctx.guild.id
-        )
-
-        player.clear()
-        player.voice_client = None
+        state.queue.clear()
+        state.current = None
+        state.voice_client = None
 
         await voice.disconnect()
 
@@ -548,233 +625,15 @@ class MusicCog(commands.Cog):
             )
         )
 
-    # =========================================================
-    # QUEUE
-    # =========================================================
-
-    @commands.hybrid_command(
-        name="queue",
-        description="Show the music queue."
-    )
-    async def queue(
-        self,
-        ctx: commands.Context
-    ):
-        if not await self.premium_check(ctx):
-            return
-
-        player = self.get_player(
-            ctx.guild.id
-        )
-
-        if not player.current and not player.queue:
-            await ctx.send(
-                embed=error(
-                    "Queue Empty",
-                    "There are no songs in the queue."
-                )
-            )
-            return
-
-        lines = []
-
-        if player.current:
-            lines.append(
-                f"🎵 **Now:** {player.current['title']}"
-            )
-
-        for index, song in enumerate(
-            player.queue[:20],
-            start=1
-        ):
-            lines.append(
-                f"`{index}.` {song['title']}"
-            )
-
-        embed = base_embed(
-            "📜 Music Queue",
-            "\n".join(lines)
-        )
-
-        await ctx.send(embed=embed)
-
-    # =========================================================
-    # NOW PLAYING
-    # =========================================================
-
-    @commands.hybrid_command(
-        name="nowplaying",
-        description="Show the current song."
-    )
-    async def nowplaying(
-        self,
-        ctx: commands.Context
-    ):
-        if not await self.premium_check(ctx):
-            return
-
-        player = self.get_player(
-            ctx.guild.id
-        )
-
-        if not player.current:
-            await ctx.send(
-                embed=error(
-                    "Nothing Playing",
-                    "There is no current song."
-                )
-            )
-            return
-
-        await ctx.send(
-            embed=base_embed(
-                "🎵 Now Playing",
-                (
-                    f"**{player.current['title']}**\n\n"
-                    f"🔊 Volume: `{player.volume}%`\n"
-                    f"🔁 Loop: `{'ON' if player.loop else 'OFF'}`"
-                )
-            ),
-            view=MusicControlView(self)
-        )
-
-    # =========================================================
-    # SHUFFLE
-    # =========================================================
-
-    @commands.hybrid_command(
-        name="shuffle",
-        description="Shuffle the queue."
-    )
-    async def shuffle(
-        self,
-        ctx: commands.Context
-    ):
-        if not await self.premium_check(ctx):
-            return
-
-        player = self.get_player(
-            ctx.guild.id
-        )
-
-        if len(player.queue) < 2:
-            await ctx.send(
-                "❌ You need at least 2 songs in the queue."
-            )
-            return
-
-        random.shuffle(
-            player.queue
-        )
-
-        await ctx.send(
-            embed=success(
-                "Queue Shuffled",
-                "🔀 The queue has been shuffled."
-            )
-        )
-
-    # =========================================================
-    # LOOP
-    # =========================================================
-
-    @commands.hybrid_command(
-        name="loop",
-        description="Toggle song looping."
-    )
-    async def loop(
-        self,
-        ctx: commands.Context
-    ):
-        if not await self.premium_check(ctx):
-            return
-
-        player = self.get_player(
-            ctx.guild.id
-        )
-
-        player.loop = not player.loop
-
-        await ctx.send(
-            embed=success(
-                "Loop Updated",
-                (
-                    f"🔁 Loop is now "
-                    f"**{'ON' if player.loop else 'OFF'}**."
-                )
-            )
-        )
-
-    # =========================================================
-    # VOLUME
-    # =========================================================
-
-    @commands.hybrid_command(
-        name="volume",
-        description="Change music volume."
-    )
-    async def volume(
-        self,
-        ctx: commands.Context,
-        amount: int
-    ):
-        if not await self.premium_check(ctx):
-            return
-
-        if amount < 0 or amount > 200:
-            await ctx.send(
-                embed=error(
-                    "Invalid Volume",
-                    "Volume must be between `0` and `200`."
-                )
-            )
-            return
-
-        player = self.get_player(
-            ctx.guild.id
-        )
-
-        player.volume = amount
-
-        voice = ctx.guild.voice_client
-
-        if voice and voice.source:
-            try:
-                voice.source.volume = amount / 100
-            except AttributeError:
-                pass
-
-        await ctx.send(
-            embed=success(
-                "Volume Updated",
-                f"🔊 Volume set to **{amount}%**."
-            )
-        )
-
-    # =========================================================
-    # JOIN
-    # =========================================================
-
-    @commands.hybrid_command(
-        name="join",
-        description="Join your voice channel."
-    )
-    async def join(
-        self,
-        ctx: commands.Context
-    ):
+    @commands.command(name="join")
+    @commands.guild_only()
+    async def join(self, ctx):
         if not await self.premium_check(ctx):
             return
 
         voice = await self.connect_to_voice(ctx)
 
         if voice:
-            player = self.get_player(
-                ctx.guild.id
-            )
-
-            player.voice_client = voice
-
             await ctx.send(
                 embed=success(
                     "Connected",
@@ -782,81 +641,89 @@ class MusicCog(commands.Cog):
                 )
             )
 
-    # =========================================================
-    # 24/7
-    # =========================================================
-
-    @commands.hybrid_command(
-        name="247",
-        description="Toggle 24/7 voice mode."
-    )
-    async def twenty_four_seven(
-        self,
-        ctx: commands.Context
-    ):
+    @commands.command(name="queue", aliases=["q"])
+    @commands.guild_only()
+    async def queue(self, ctx):
         if not await self.premium_check(ctx):
             return
 
-        player = self.get_player(
-            ctx.guild.id
-        )
+        state = self.get_player(ctx.guild.id)
 
-        player.twenty_four_seven = (
-            not player.twenty_four_seven
-        )
+        if not state.current and not state.queue:
+            await ctx.send(
+                embed=error("Queue Empty", "There are no tracks queued.")
+            )
+            return
 
-        status = (
-            "enabled"
-            if player.twenty_four_seven
-            else "disabled"
-        )
+        lines = []
+
+        if state.current:
+            lines.append(f"🎵 **Now:** {state.current.title}")
+
+        for index, track in enumerate(state.queue[:20], start=1):
+            lines.append(f"`{index}.` {track.title}")
 
         await ctx.send(
-            embed=success(
-                "24/7 Mode",
-                f"♾️ 24/7 mode **{status}**."
+            embed=base_embed(
+                "📜 Music Queue",
+                "\n".join(lines)
             )
         )
 
-    # =========================================================
-    # DJ ROLE
-    # =========================================================
-
-    @commands.hybrid_command(
-        name="dj",
-        description="Set the DJ role."
-    )
-    @commands.has_permissions(
-        manage_guild=True
-    )
-    async def dj(
-        self,
-        ctx: commands.Context,
-        role: discord.Role
-    ):
+    @commands.command(name="nowplaying", aliases=["np"])
+    @commands.guild_only()
+    async def nowplaying(self, ctx):
         if not await self.premium_check(ctx):
             return
 
-        await ctx.send(
-            embed=success(
-                "DJ Role",
-                f"🎧 DJ role set to {role.mention}."
+        state = self.get_player(ctx.guild.id)
+
+        if not state.current:
+            await ctx.send(
+                embed=error("Nothing Playing", "There is no current track.")
             )
-        )
+            return
 
-    # =========================================================
-    # COG UNLOAD
-    # =========================================================
-
-    def cog_unload(self):
-        for player in self.players.values():
-            if player.voice_client:
-                asyncio.create_task(
-                    player.voice_client.disconnect()
+        await ctx.send(
+            embed=base_embed(
+                "🎵 Now Playing",
+                (
+                    f"**{state.current.title}**\n\n"
+                    f"🔊 Volume: `{state.volume}%`\n"
+                    f"🔁 Loop: `{'ON' if state.loop else 'OFF'}`"
                 )
+            ),
+            view=MusicControlView(self)
+        )
 
+    @commands.command(name="shuffle")
+    @commands.guild_only()
+    async def shuffle(self, ctx):
+        if not await self.premium_check(ctx):
+            return
 
-async def setup(bot):
-    await bot.add_cog(
-        MusicCog(bot)
-    )
+        state = self.get_player(ctx.guild.id)
+
+        if len(state.queue) < 2:
+            await ctx.send("You need at least 2 queued tracks.")
+            return
+
+        random.shuffle(state.queue)
+
+        await ctx.send(
+            embed=success("Queue Shuffled", "🔀 Queue shuffled.")
+        )
+
+    @commands.command(name="loop")
+    @commands.guild_only()
+    async def loop(self, ctx):
+        if not await self.premium_check(ctx):
+            return
+
+        state = self.get_player(ctx.guild.id)
+        state.loop = not state.loop
+
+        await ctx.send(
+            embed=success(
+                "Loop Updated",
+                f"🔁 Loop is now **{'ON' if s
