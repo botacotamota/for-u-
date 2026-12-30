@@ -1,3 +1,4 @@
+
 discord.py>=2.6.0
 aiosqlite>=0.21.0
 python-dotenv>=1.1.0
@@ -5,3 +6,7 @@ Pillow>=11.0.0
 aiohttp>=3.12.0
 google-genai
 wavelink>=3.5.0,<4.0.0
+
+Flask
+requests
+gunicorn
